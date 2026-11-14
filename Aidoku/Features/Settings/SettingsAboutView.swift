@@ -33,7 +33,7 @@ struct SettingsAboutView: View {
                     Text(NSLocalizedString("VERSION"))
                     Spacer()
                     let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-                    ?? NSLocalizedString("UNKNOWN")
+                        ?? NSLocalizedString("UNKNOWN")
                     Text(version)
                         .foregroundStyle(.secondary)
                 }
@@ -65,6 +65,10 @@ struct SettingsAboutView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            } footer: {
+#if DEBUG
+                Text("This is a debug build.")
+#endif
             }
 
             Section {
