@@ -22,6 +22,7 @@ struct MangaCoverView: View {
     var contentMode: ContentMode = .fill
     var placeholder = "MangaPlaceholder"
     var bookmarked: Bool = false
+    var animation: Animation? = .default
 
     var body: some View {
         SourceImageView(
@@ -34,7 +35,8 @@ struct MangaCoverView: View {
             processCoverImage: processCoverImage,
             contentMode: contentMode,
             placeholder: placeholder,
-            isMangaCover: true
+            isMangaCover: true,
+            animation: animation
         )
         .overlay(Color.black.opacity(bookmarked ? 0.25 : 0))
         .overlay(

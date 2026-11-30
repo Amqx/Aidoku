@@ -13,7 +13,8 @@ struct FlagSettings: Sendable {
             isiCloudAvailable,
             showedLegacySourceListNotice,
             libraryRefreshInProgress,
-            downloadChapterSortAscending
+            downloadChapterSortAscending,
+            dismissedYearInReview2026
         ]
     }
 
@@ -23,4 +24,5 @@ struct FlagSettings: Sendable {
     let showedLegacySourceListNotice = SettingsKey<Bool>("Flag.showedLegacySourceListNotice", default: false)
     let libraryRefreshInProgress = SettingsKey<Bool>("Flag.libraryRefreshInProgress", default: false)
     let downloadChapterSortAscending = SettingsKey<Bool>("Flag.downloadChapterSortAscending", default: false)
+    let dismissedYearInReview2026 = SettingsKey<Bool>("Flag.dismissedYearInReview2026", default: false)
 }
