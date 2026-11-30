@@ -7,10 +7,19 @@
 
 import Foundation
 
+enum BangumiApiError: Error {
+    case notLoggedIn
+    /// e.g. progress update on an uncollected subject
+    case notFound
+    case requestFailed
+}
+
 actor BangumiApi {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private let userAgent = "Aidoku/Aidoku (https://github.com/Aidoku/Aidoku)"
+
+    let apiBase: URL
 
     nonisolated let oauth = OAuthClient(
         id: "bangumi",
@@ -19,7 +28,8 @@ actor BangumiApi {
         baseUrl: "https://bgm.tv/oauth"
     )
 
-    init() {
+    init(apiBase: URL = URL(string: "https://next.bgm.tv")!) {
+        self.apiBase = apiBase
         decoder.dateDecodingStrategy = .iso8601
     }
 
@@ -74,175 +84,150 @@ actor BangumiApi {
 
 // MARK: - Data
 extension BangumiApi {
-    func search(query: String, nsfw: Bool = false) async -> [BangumiSubject]? {
-        // Try the new v0 API first
-        let url = URL(string: "https://api.bgm.tv/v0/search/subjects?limit=20")!
-
-        // Add type parameter (type=1 for books/manga)
-        var filter: [String: Any] = ["type": [1]]
-        if !nsfw {
-            filter["nsfw"] = false
+    private nonisolated func endpoint(_ path: String) throws -> URL {
+        guard let url = URL(string: path, relativeTo: apiBase) else {
+            throw BangumiApiError.requestFailed
         }
-        let searchBody: [String: Any] = ["keyword": query, "sort": "match", "filter": filter]
-        let body = try? JSONSerialization.data(withJSONObject: searchBody)
-
-        if let response: BangumiSearchResponse = await catalogRequest(url, method: "POST", body: body) {
-            return response.subjects
-        }
-
-        // Fallback to old API
-        var fallbackUrl = URL(string: "https://api.bgm.tv/search/subject/\(query.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "")")!
-        // Add type parameter (type=1 for books/manga)
-        if var urlComponents = URLComponents(url: fallbackUrl, resolvingAgainstBaseURL: false) {
-            urlComponents.queryItems = [URLQueryItem(name: "type", value: "1")]
-            if let urlWithType = urlComponents.url {
-                fallbackUrl = urlWithType
-            }
-        }
-        var fallbackRequest = URLRequest(url: fallbackUrl)
-        fallbackRequest.setValue("application/json", forHTTPHeaderField: "Accept")
-        fallbackRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        let fallbackResponse: BangumiSearchResponse? = try? await URLSession.shared.object(from: fallbackRequest)
-        return fallbackResponse?.subjects
+        return url
     }
 
-    func getUser() async -> BangumiUser? {
-        let url = URL(string: "https://api.bgm.tv/v0/me")!
-        return await request(url)
+    func search(query: String, nsfw: Bool = false) async throws -> [BangumiSubject] {
+        let url = try endpoint("p1/search/subjects?limit=20")
+        let searchBody = BangumiSearchRequest(
+            keyword: query,
+            sort: "match",
+            filter: .init(type: [1], nsfw: nsfw)
+        )
+        let response: BangumiSearchResponse = try await request(
+            url, method: "POST", body: try encoder.encode(searchBody)
+        )
+        return response.data ?? []
     }
 
-    func getSubject(id: Int) async -> BangumiSubject? {
-        let url = URL(string: "https://api.bgm.tv/v0/subjects/\(id)")!
-        return await catalogRequest(url)
+    func getSubject(id: Int) async throws -> BangumiSubject {
+        try await request(try endpoint("p1/subjects/\(id)"))
     }
 
-    func getSubjectState(id: Int) async -> BangumiCollection? {
-        // First get current user info
-        guard let user = await getUser() else {
-            return nil
-        }
-
-        let url = URL(string: "https://api.bgm.tv/v0/users/\(user.username)/collections/\(id)")!
-        return await request(url)
-    }
-
-    @discardableResult
-    func update(subject: Int, update: TrackUpdate) async -> Bool {
-        let url = URL(string: "https://api.bgm.tv/v0/users/-/collections/\(subject)")!
-        var request = await authorizedRequest(for: url)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpMethod = "POST"
-
-        let collectionUpdate = BangumiCollectionUpdate(
-            type: getStatusString(status: update.status),
-            rate: update.score,
-            comment: nil,
-            tags: nil,
-            vol_status: update.lastReadVolume.map { Int($0) },
-            ep_status: update.lastReadChapter.map { Int($0) }
+    func update(subject id: Int, update: TrackUpdate) async throws {
+        var collectionType = update.status.flatMap { getStatusString(status: $0) }?.rawValue
+        var rate = update.score
+        let progressBody = BangumiProgressPatch(
+            epStatus: update.lastReadChapter.map { Int($0.rounded(.down)) },
+            volStatus: update.lastReadVolume
         )
 
-        request.httpBody = try? encoder.encode(collectionUpdate)
+        let hasCollectionUpdate = collectionType != nil || rate != nil
+        let hasProgressUpdate = progressBody.epStatus != nil || progressBody.volStatus != nil
+        guard hasCollectionUpdate || hasProgressUpdate else { return }
 
-        do {
-            let (_, response) = try await requestData(urlRequest: request)
-            if let httpResponse = response as? HTTPURLResponse {
-                return httpResponse.statusCode == 200 || httpResponse.statusCode == 201
+        let url = try endpoint("p1/collections/subjects/\(id)")
+
+        if hasCollectionUpdate && (collectionType == nil || rate == nil) {
+            let interest = try await getSubject(id: id).interest
+            if collectionType == nil {
+                collectionType = interest?.type ?? BangumiCollectionStatus.doing.rawValue
             }
-            return false
-        } catch {
-            // Update error - silently fail
-            return false
-        }
-    }
-
-    private func requestData(urlRequest: URLRequest) async throws -> (Data, URLResponse) {
-        var (data, response) = try await URLSession.shared.data(for: urlRequest)
-        let statusCode = (response as? HTTPURLResponse)?.statusCode
-
-        if await oauth.tokens == nil {
-            await oauth.loadTokens()
-        }
-
-        let tokenExpired = await oauth.tokens?.expired == true
-
-        // Check if token expired (401 Unauthorized)
-        if statusCode == 401 || statusCode == 40101 || statusCode == 40102 || tokenExpired {
-            // ensure we have a refresh token, otherwise we need to fully re-auth
-            let reloginNeeded = await oauth.checkIfReloginNeeded(trackerName: "Bangumi")
-            guard !reloginNeeded else {
-                return (data, response)
-            }
-
-            // Try to refresh token and retry request
-            guard await refreshAccessToken() != nil else {
-                return (data, response)
-            }
-
-            // Retry the original request with refreshed token
-            if let newAuthorization = await oauth.authorizedRequest(for: urlRequest.url!).value(forHTTPHeaderField: "Authorization") {
-                var newRequest = urlRequest
-                newRequest.setValue(newAuthorization, forHTTPHeaderField: "Authorization")
-                newRequest.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-                (data, response) = try await URLSession.shared.data(for: newRequest)
+            if rate == nil {
+                rate = interest?.rate ?? 0
             }
         }
 
-        return (data, response)
-    }
-
-    private func request<T: Codable>(_ url: URL, method: String = "GET", body: Data? = nil) async -> T? {
-        var request = await authorizedRequest(for: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpMethod = method
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
+        if hasCollectionUpdate, let collectionType, let rate {
+            try await send(url, method: "PUT", body: BangumiCollectionPut(
+                type: collectionType,
+                rate: rate
+            ))
         }
 
-        guard let (data, _) = try? await requestData(urlRequest: request) else {
-            return nil
-        }
-
-        return try? JSONDecoder().decode(T.self, from: data)
-    }
-
-    private func catalogRequest<T: Codable>(_ url: URL, method: String = "GET", body: Data? = nil) async -> T? {
-        var request = await authorizedRequest(for: url)
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpMethod = method
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
-        }
-
-        let data: Data
-        if request.value(forHTTPHeaderField: "Authorization") != nil {
-            guard let response = try? await requestData(urlRequest: request) else {
-                return nil
+        if hasProgressUpdate {
+            do {
+                try await send(url, method: "PATCH", body: progressBody)
+            } catch BangumiApiError.notFound where !hasCollectionUpdate {
+                // PATCH 404s on uncollected subjects: create a default collection first
+                try await send(url, method: "PUT", body: BangumiCollectionPut(
+                    type: BangumiCollectionStatus.doing.rawValue,
+                    rate: 0
+                ))
+                try await send(url, method: "PATCH", body: progressBody)
             }
-            data = response.0
-        } else {
-            guard let response = try? await URLSession.shared.data(for: request) else {
-                return nil
-            }
-            data = response.0
         }
-
-        return try? decoder.decode(T.self, from: data)
     }
 }
 
+// MARK: - Networking
 private extension BangumiApi {
-    func getStatusString(status: TrackStatus?) -> BangumiCollectionStatus? {
+    func request<T: Decodable>(_ url: URL, method: String = "GET", body: Data? = nil) async throws -> T {
+        let (data, _) = try await perform(url, method: method, body: body)
+        guard let decoded = try? decoder.decode(T.self, from: data) else {
+            throw BangumiApiError.requestFailed
+        }
+        return decoded
+    }
+
+    @discardableResult
+    func send<B: Encodable>(_ url: URL, method: String, body: B) async throws -> HTTPURLResponse {
+        try await perform(url, method: method, body: try encoder.encode(body)).1
+    }
+
+    @discardableResult
+    func perform(_ url: URL, method: String, body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+        var request = await authorizedRequest(for: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpMethod = method
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+
+        let (data, response) = try await dataWithAuthRetry(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw BangumiApiError.requestFailed
+        }
+        switch httpResponse.statusCode {
+            case 200..<300:
+                return (data, httpResponse)
+            case 404:
+                throw BangumiApiError.notFound
+            default:
+                throw BangumiApiError.requestFailed
+        }
+    }
+
+    func dataWithAuthRetry(for request: URLRequest) async throws -> (Data, URLResponse) {
+        var (data, response) = try await URLSession.shared.data(for: request)
+        // anonymous catalog requests (search, subject lookup) have nothing to refresh
+        guard
+            (response as? HTTPURLResponse)?.statusCode == 401,
+            request.value(forHTTPHeaderField: "Authorization") != nil
+        else {
+            return (data, response)
+        }
+
+        // Ensure we have a refresh token, otherwise we need to fully re-auth.
+        let reloginNeeded = await oauth.checkIfReloginNeeded(trackerName: "Bangumi")
+        guard !reloginNeeded, await refreshAccessToken() != nil, let url = request.url else {
+            throw BangumiApiError.notLoggedIn
+        }
+
+        // Retry the original request with the refreshed token.
+        var retried = request
+        if let authorization = await oauth.authorizedRequest(for: url).value(forHTTPHeaderField: "Authorization") {
+            retried.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        (data, response) = try await URLSession.shared.data(for: retried)
+        if (response as? HTTPURLResponse)?.statusCode == 401 {
+            throw BangumiApiError.notLoggedIn
+        }
+        return (data, response)
+    }
+
+    func getStatusString(status: TrackStatus) -> BangumiCollectionStatus? {
         switch status {
             case .reading: return .doing
             case .planning: return .wish
             case .completed: return .collect
             case .dropped: return .dropped
-            case .paused: return .on_hold
+            case .paused: return .onHold
             case .rereading: return .doing
             default: return nil
         }

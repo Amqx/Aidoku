@@ -8,7 +8,7 @@
 import AidokuRunner
 import Foundation
 
-/// Bangumi tracker for Aidoku.
+/// Bangumi tracker for Aidoku, backed by the Next API (next.bgm.tv/p1).
 final class BangumiTracker: OAuthTracker {
     let id = "bangumi"
     let name = "Bangumi"
@@ -29,9 +29,9 @@ final class BangumiTracker: OAuthTracker {
             throw BangumiTrackerError.invalidId
         }
         // set status to reading if status doesn't already exist
-        let state = await api.getSubjectState(id: id)
-        if state?.collect == nil {
-            await api.update(subject: id, update: TrackUpdate(
+        let subject = try? await api.getSubject(id: id)
+        if subject?.interest == nil {
+            try? await api.update(subject: id, update: TrackUpdate(
                 status: earliestReadDate != nil ? .reading : .planning,
                 lastReadChapter: highestChapterRead,
                 startReadDate: earliestReadDate
@@ -44,8 +44,11 @@ final class BangumiTracker: OAuthTracker {
         guard let id = Int(trackId) else {
             throw BangumiTrackerError.invalidId
         }
-        let success = await api.update(subject: id, update: update)
-        if !success {
+        do {
+            try await api.update(subject: id, update: update)
+        } catch BangumiApiError.notLoggedIn {
+            throw BangumiTrackerError.notLoggedIn
+        } catch {
             throw BangumiTrackerError.updateFailed
         }
     }
@@ -60,20 +63,24 @@ final class BangumiTracker: OAuthTracker {
             throw BangumiTrackerError.notLoggedIn
         }
 
-        guard let result = await api.getSubjectState(id: id) else {
+        let subject: BangumiSubject
+        do {
+            subject = try await api.getSubject(id: id)
+        } catch BangumiApiError.notLoggedIn {
+            throw BangumiTrackerError.notLoggedIn
+        } catch {
             throw BangumiTrackerError.getStateFailed
         }
 
-        // Get subject info for total chapters/volumes
-        let subject = await api.getSubject(id: id)
-
+        // interest is nil when the subject is not collected yet
+        let interest = subject.interest
         return TrackState(
-            score: result.rate,
-            status: getStatus(statusString: result.collect),
-            lastReadChapter: Float(result.ep_status ?? 0),
-            lastReadVolume: result.vol_status.map { Int($0) },
-            totalChapters: subject?.eps ?? subject?.total_episodes,
-            totalVolumes: subject?.volumes,
+            score: interest?.rate,
+            status: interest.flatMap { getStatus(collectionType: $0.type) },
+            lastReadChapter: interest?.epStatus.map { Float($0) },
+            lastReadVolume: interest?.volStatus,
+            totalChapters: subject.eps,
+            totalVolumes: subject.volumes,
         )
     }
 
@@ -95,41 +102,19 @@ final class BangumiTracker: OAuthTracker {
             let id = Int(pathComponents[2])
         {
             // use bangumi url to search
-            guard let subject = await api.getSubject(id: id) else { return [] }
-            return [TrackSearchItem(
-                id: String(subject.id),
-                title: getDisplayTitle(for: subject),
-                alternateTitles: getAlternateTitles(for: subject),
-                coverUrl: getCoverUrl(for: subject),
-                description: subject.summary,
-                status: getPublishingStatus(subject: subject),
-                type: getSubjectType(for: subject),
-                rating: subject.rating.map { Double($0.score) },
-                tracked: nil // TODO: check if tracked
-            )]
+            guard let subject = try? await api.getSubject(id: id) else { return [] }
+            return [trackSearchItem(for: subject)]
         } else {
             return await search(title: title, nsfw: includeNsfw)
         }
     }
 
     private func search(title: String, nsfw: Bool) async -> [TrackSearchItem] {
-        guard let subjects = await api.search(query: title, nsfw: nsfw) else {
+        guard let subjects = try? await api.search(query: title, nsfw: nsfw) else {
             return []
         }
 
-        return subjects.map {
-            TrackSearchItem(
-                id: String($0.id),
-                title: getDisplayTitle(for: $0),
-                alternateTitles: getAlternateTitles(for: $0),
-                coverUrl: getCoverUrl(for: $0),
-                description: $0.summary,
-                status: getPublishingStatus(subject: $0),
-                type: getSubjectType(for: $0),
-                rating: $0.rating.map { Double($0.score) },
-                tracked: nil // TODO: check if tracked
-            )
-        }
+        return subjects.map { trackSearchItem(for: $0) }
     }
 
     func getAuthenticationUrl() async -> URL? {
@@ -148,9 +133,24 @@ final class BangumiTracker: OAuthTracker {
 }
 
 private extension BangumiTracker {
+    func trackSearchItem(for subject: BangumiSubject) -> TrackSearchItem {
+        TrackSearchItem(
+            id: String(subject.id),
+            title: getDisplayTitle(for: subject),
+            alternateTitles: getAlternateTitles(for: subject),
+            coverUrl: getCoverUrl(for: subject),
+            description: subject.summary,
+            status: getPublishingStatus(subject: subject),
+            type: getSubjectType(for: subject),
+            rating: subject.rating?.score,
+            // interest is only embedded for authenticated requests, so anonymous results can't tell
+            tracked: isLoggedIn ? subject.interest != nil : nil
+        )
+    }
+
     func getDisplayTitle(for subject: BangumiSubject) -> String {
         // Prefer Chinese name if it's not empty, otherwise fall back to original name
-        if let nameCn = subject.name_cn, !nameCn.isEmpty {
+        if let nameCn = subject.nameCN, !nameCn.isEmpty {
             return nameCn
         } else if let name = subject.name, !name.isEmpty {
             return name
@@ -160,7 +160,7 @@ private extension BangumiTracker {
     }
 
     func getAlternateTitles(for subject: BangumiSubject) -> [String] {
-        [subject.name, subject.name_cn]
+        [subject.name, subject.nameCN]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
     }
@@ -185,29 +185,30 @@ private extension BangumiTracker {
         return nil
     }
 
-    func getStatus(statusString: String?) -> TrackStatus {
-        switch statusString {
-            case "wish": return .planning
-            case "collect": return .completed
-            case "do": return .reading
-            case "on_hold": return .paused
-            case "dropped": return .dropped
+    func getStatus(collectionType: Int?) -> TrackStatus {
+        // Bangumi collection types: 1=wish, 2=collect, 3=do, 4=on_hold, 5=dropped
+        switch collectionType {
+            case 1: return .planning
+            case 2: return .completed
+            case 3: return .reading
+            case 4: return .paused
+            case 5: return .dropped
             case nil: return .none
             default: return .planning
         }
     }
 
     func getPublishingStatus(subject: BangumiSubject) -> PublishingStatus {
-        // Check if subject has volumes, eps, or total_episodes > 0 (completed)
-        if (subject.volumes ?? 0) > 0 || (subject.eps ?? 0) > 0 || (subject.total_episodes ?? 0) > 0 {
+        // Check if subject has volumes or eps > 0 (completed)
+        if (subject.volumes ?? 0) > 0 || (subject.eps ?? 0) > 0 {
             return .completed
         }
-        return .ongoing
+        return .unknown
     }
 
     func getSubjectType(for subject: BangumiSubject) -> MediaType {
         // a novel can be a standalone volume, which has its series flag unset
-        if subject.platform == "小说" {
+        if subject.platform?.typeCN?.contains("小说") == true {
             return .novel
         }
 
@@ -216,12 +217,12 @@ private extension BangumiTracker {
             if !series {
                 // series is false, it's a one-shot
                 return .oneShot
-            } else {
-                // series is true, check platform
-                if let platform = subject.platform, platform == "漫画" {
-                    return .manga
-                } else {
+            } else if let typeCN = subject.platform?.typeCN {
+                // series is true, classify by the platform carrier label
+                if typeCN.contains("小说") {
                     return .novel
+                } else if typeCN.contains("漫画") {
+                    return .manga
                 }
             }
         }
