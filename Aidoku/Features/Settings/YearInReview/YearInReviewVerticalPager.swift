@@ -239,12 +239,9 @@ private final class YearInReviewPageController: UIPageViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
 
-        let usesVerticalBar: Bool
-        if #available(iOS 27.1, *) {
-            usesVerticalBar = traitCollection.verticalBarEdge != .unspecified
-        } else {
-            usesVerticalBar = false
-        }
+        // upstream checks `traitCollection.verticalBarEdge` on iOS 27.1, but that API needs the
+        // iOS 27.1 SDK and this fork builds with Xcode 27.0
+        let usesVerticalBar = false
         Task { @MainActor [weak self] in
             guard let self, !self.view.bounds.isEmpty else { return }
             var frame = CGRect(

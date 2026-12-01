@@ -106,7 +106,7 @@ struct YearInReviewSharePage: View {
             return
         }
         let item: Any
-        let jsonURL = sharingJSON ? FileManager.default.temporaryDirectory
+        let jsonURL = sharingJSON ? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("aidoku-year-in-review-\(UUID().uuidString).json") : nil
         if let jsonURL {
             do {
