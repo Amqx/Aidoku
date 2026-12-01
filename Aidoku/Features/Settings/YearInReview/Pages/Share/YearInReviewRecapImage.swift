@@ -72,10 +72,10 @@ struct YearInReviewRecapImage: Identifiable {
             request = ImageRequest(
                 urlRequest: await source.getModifiedImageRequest(url: url, context: nil),
                 processors: source.features.processesCovers ? [CoverInterceptorProcessor(source: source)] : [],
-                userInfo: [.processesKey: source.features.processesCovers]
+                userInfo: [.processesKey: source.features.processesCovers, .isMangaCover: true]
             )
         } else {
-            request = ImageRequest(url: localURL)
+            request = ImageRequest(url: localURL, userInfo: [.isMangaCover: true])
         }
         do {
             let image = try await ImagePipeline.shared.image(for: request)

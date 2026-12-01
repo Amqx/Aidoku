@@ -297,7 +297,7 @@ private extension YearInReviewStore {
             let request: ImageRequest
             let localURL = url.toAidokuFileUrl() ?? url
             if localURL.isFileURL {
-                request = ImageRequest(url: localURL)
+                request = ImageRequest(url: localURL, userInfo: [.isMangaCover: true])
             } else {
                 guard let source = await SourceManager.shared.source(for: series.id.sourceKey) else {
                     try Task.checkCancellation()
@@ -307,7 +307,7 @@ private extension YearInReviewStore {
                 request = ImageRequest(
                     urlRequest: urlRequest,
                     processors: source.features.processesCovers ? [CoverInterceptorProcessor(source: source)] : [],
-                    userInfo: [.processesKey: source.features.processesCovers]
+                    userInfo: [.processesKey: source.features.processesCovers, .isMangaCover: true]
                 )
             }
 
