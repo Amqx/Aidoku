@@ -559,8 +559,10 @@ extension ReaderViewController {
                 chapter.title ?? ""
             }
 
-        navigationItem.setTitle(upper: volume, lower: title)
-        // re-apply theme title colors, since setTitle recreates the title view
+        let titleView = navigationItem.titleView as? ReaderTitleView ?? ReaderTitleView()
+        titleView.setTitle(upper: volume, lower: title)
+        navigationItem.titleView = titleView
+        // apply theme title colors to the new text
         updateTextThemeOverride()
     }
 
@@ -786,13 +788,16 @@ extension ReaderViewController {
                 navigationBar.scrollEdgeAppearance = scrollEdge
             }
         }
-        // the two-line title view (volume + chapter) uses plain labels instead
-        if let stackView = navigationItem.titleView as? UIStackView {
-            let labels = stackView.arrangedSubviews.compactMap { $0 as? UILabel }
-            if labels.count == 2 {
-                labels[0].textColor = titleColor?.withAlphaComponent(0.6) ?? .secondaryLabel
-                labels[1].textColor = titleColor ?? .label
-            }
+        // the title view uses its own labels instead
+        if let titleView = navigationItem.titleView as? ReaderTitleView {
+            // from ios 26 the bar is see-through, so the title can land on page content of any color;
+            // outline it in the opposite of its text color so it never blends in
+            let outlined = if #available(iOS 26.0, *) { true } else { false }
+            titleView.setColors(
+                upper: titleColor?.withAlphaComponent(0.6) ?? .secondaryLabel,
+                lower: titleColor ?? .label,
+                outlined: outlined
+            )
         }
     }
 }
