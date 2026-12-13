@@ -219,9 +219,6 @@ extension LibraryViewModel {
     func loadLibrary() async {
         // handle filter groups
         let filters = self.activeFilters
-        let unappliedFilters = filters.filter { filter in
-            filter.type == .downloaded || filter.type == .hasUnread
-        }
         let currentCategory = (isInUncategorizedCategory || isInRealCategory) ? self.currentCategory : nil
 
         let (
@@ -289,15 +286,14 @@ extension LibraryViewModel {
                 for filter in filters {
                     let condition: Bool
                     switch filter.type {
-                        case .downloaded:
+                        case .downloaded, .hasUnread:
+                            // Apply these after the badge counts have loaded.
                             continue
                         case .tracking:
                             condition = CoreDataManager.shared.hasTrack(
                                 mangaId: info.id,
                                 context: context
                             )
-                        case .hasUnread:
-                            continue
                         case .started:
                             condition = CoreDataManager.shared.hasHistory(
                                 mangaId: info.id,
@@ -379,9 +375,10 @@ extension LibraryViewModel {
         await fetchUnreads(skipSortCheck: true)
         await fetchDownloadCounts()
 
-        if !unappliedFilters.isEmpty {
+        let countFilters = filters.filter { $0.type == .downloaded || $0.type == .hasUnread }
+        if !countFilters.isEmpty {
             let filter: (MangaInfo) -> Bool = { info in
-                for filter in unappliedFilters {
+                for filter in countFilters {
                     let condition: Bool
                     switch filter.type {
                         case .downloaded: condition = info.downloads > 0
