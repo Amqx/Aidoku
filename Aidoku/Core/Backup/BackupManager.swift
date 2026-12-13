@@ -53,35 +53,24 @@ actor BackupManager {
     private var isUploadingToDrive = false
 
     @discardableResult
-    func save(backup: Backup, url: URL? = nil) -> URL? {
-        Self.directory.createDirectory()
-        let data: Data
-        do {
-            data = try BackupArchiveCodec.encode(backup)
-        } catch {
-            LogManager.logger.error("Could not encode backup: \(error)")
-            return nil
-        }
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let path = if let url {
-            url
+    func save(backup: Backup, url: URL? = nil) throws -> URL {
+        let destination: URL
+        if let url {
+            destination = url
         } else {
-            Self.directory.appendingPathComponent("aidoku_\(dateFormatter.string(from: backup.date)).aib")
+            try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
+            let dateFormatter = DateFormatter()
+            dateFormatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+            destination = Self.directory.appendingPathComponent("aidoku_\(dateFormatter.string(from: backup.date)).aib")
         }
-        do {
-            try data.write(to: path, options: .atomic)
-        } catch {
-            LogManager.logger.error("Could not write backup to \(path.lastPathComponent): \(error)")
-            return nil
-        }
-        NotificationCenter.default.post(name: Notification.Name("updateBackupList"), object: nil)
-        return path
+        try BackupArchiveCodec.encode(backup).write(to: destination, options: .atomic)
+        NotificationCenter.default.post(name: .updateBackupList, object: nil)
+        return destination
     }
 
     @discardableResult
-    func saveNewBackup(name: String = "", options: BackupOptions) async -> URL? {
-        save(backup: await createBackup(name: name, options: options))
+    func saveNewBackup(name: String = "", options: BackupOptions) async throws -> URL {
+        try save(backup: await createBackup(name: name, options: options))
     }
 
     func importBackup(from url: URL) -> Bool {
@@ -257,10 +246,10 @@ actor BackupManager {
         return convertedSettings
     }
 
-    func renameBackup(url: URL, name: String?) -> Bool {
+    func renameBackup(url: URL, name: String?) throws -> Bool {
         guard var backup = Backup.load(from: url) else { return false }
         backup.name = name?.isEmpty ?? true ? nil : name
-        save(backup: backup, url: url)
+        try save(backup: backup, url: url)
         return true
     }
 
@@ -730,9 +719,8 @@ extension BackupManager {
             guard let self, let task = task as? BGProcessingTask else { return }
 
             let backupTask = Task { @Sendable in
-                await self.createAutoBackup()
-
-                task.setTaskCompleted(success: !Task.isCancelled)
+                let success = await self.createAutoBackup()
+                task.setTaskCompleted(success: success && !Task.isCancelled)
             }
 
             // uploads can run long, so stop them rather than letting the task be killed outright
@@ -743,7 +731,7 @@ extension BackupManager {
 #endif
     }
 
-    func scheduleAutoBackup() {
+    func scheduleAutoBackup(from date: Date? = nil) {
         guard AppSettings.backups.autoBackups.enabled.get() else {
 #if !targetEnvironment(simulator)
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.backupTaskIdentifier)
@@ -751,21 +739,20 @@ extension BackupManager {
             return
         }
 
-        let lastUpdated = AppSettings.backups.autoBackups.lastBackup.get()
+        let lastUpdated = date ?? AppSettings.backups.autoBackups.lastBackup.get()
         let interval: Double = switch AppSettings.backups.autoBackups.interval.get() {
             case "6hours": 21600
             case "12hours": 43200
-            case "daily": 86400
             case "2days": 172800
             case "weekly": 604800
-            default: 0
+            default: 86400 // daily
         }
         let nextUpdateTime = lastUpdated + interval
 
         if nextUpdateTime < Date.now {
             // interval time has passed, create auto backup now
             Task {
-                await createAutoBackup()
+                _ = await createAutoBackup()
             }
         } else {
             // retry any uploads that failed since the last backup, unless we're being shut down
@@ -793,8 +780,8 @@ extension BackupManager {
         }
     }
 
-    private func createAutoBackup() async {
-        guard AppSettings.backups.autoBackups.enabled.get() else { return }
+    private func createAutoBackup() async -> Bool {
+        guard AppSettings.backups.autoBackups.enabled.get() else { return true }
 
         let libraryEntries = AppSettings.backups.autoBackups.libraryEntries.get()
         let history = AppSettings.backups.autoBackups.history.get()
@@ -807,29 +794,38 @@ extension BackupManager {
         let sourceLists = AppSettings.backups.autoBackups.sourceLists.get()
         let sensitiveSettings = AppSettings.backups.autoBackups.sensitiveSettings.get()
 
-        let backupUrl = await self.saveNewBackup(
-            options: .init(
-                automatic: true,
-                libraryEntries: libraryEntries,
-                history: history,
-                chapters: chapters,
-                tracking: tracking,
-                readingSessions: readingSessions,
-                updates: updates,
-                categories: categories,
-                settings: settings,
-                sourceLists: sourceLists,
-                sensitiveSettings: sensitiveSettings
+        let backupUrl: URL
+        do {
+            backupUrl = try await saveNewBackup(
+                options: .init(
+                    automatic: true,
+                    libraryEntries: libraryEntries,
+                    history: history,
+                    chapters: chapters,
+                    tracking: tracking,
+                    readingSessions: readingSessions,
+                    updates: updates,
+                    categories: categories,
+                    settings: settings,
+                    sourceLists: sourceLists,
+                    sensitiveSettings: sensitiveSettings
+                )
             )
-        )
+        } catch {
+            LogManager.logger.error("Could not save automatic backup: \(error)")
+            // Keep the last successful date and retry at the next scheduled interval.
+            scheduleAutoBackup(from: .now)
+            return false
+        }
 
         // update last auto backup time
         AppSettings.backups.autoBackups.lastBackup.set(Date.now)
 
         // upload before cleaning up, so a backup can't be deleted locally before it's uploaded
-        await uploadToGoogleDrive(newBackups: [backupUrl].compactMap { $0 })
+        await uploadToGoogleDrive(newBackups: [backupUrl])
         cleanUpAutoBackups()
         scheduleAutoBackup() // schedule the next one
+        return true
     }
 
     // ensure we keep only the latest maxAutoBackups automatic backups
