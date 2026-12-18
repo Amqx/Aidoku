@@ -144,10 +144,16 @@ actor BackupManager {
             }
             let exportedMangaIds = Set(manga.map { MangaIdentifier(sourceKey: $0.sourceId, mangaKey: $0.id) })
             let chapters: [BackupChapter] = if options.chapters {
-                CoreDataManager.shared.getChapters(context: context).filter {
-                    exportedMangaIds.contains($0.identifier.mangaIdentifier)
-                }.map {
-                    BackupChapter(chapterObject: $0)
+                // only fetch chapters of exported manga, grouped by source and fetched in batches
+                Dictionary(grouping: exportedMangaIds, by: \.sourceKey).flatMap { sourceKey, ids -> [BackupChapter] in
+                    ids.map(\.mangaKey).chunked(into: CoreDataManager.fetchBatchSize).flatMap { batch -> [BackupChapter] in
+                        let request = ChapterObject.fetchRequest()
+                        request.predicate = NSPredicate(format: "sourceId == %@ AND mangaId IN %@", sourceKey, batch)
+                        request.fetchBatchSize = CoreDataManager.fetchBatchSize
+                        return ((try? context.fetch(request)) ?? []).map {
+                            BackupChapter(chapterObject: $0)
+                        }
+                    }
                 }
             } else {
                 []

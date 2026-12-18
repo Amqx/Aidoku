@@ -12,7 +12,7 @@ extension CoreDataManager {
 
     /// Bumped whenever ``fetchIndexStatements`` changes, so that existing stores pick up the
     /// new indexes on the next launch.
-    private static let fetchIndexVersion = 1
+    private static let fetchIndexVersion = 2
     private static let fetchIndexVersionKey = "Flag.fetchIndexVersion"
 
     /// The fetch indexes declared on the data model, as raw SQL.
@@ -36,6 +36,22 @@ extension CoreDataManager {
         """
         CREATE INDEX IF NOT EXISTS Z_Manga_byMangaIdentity
         ON ZMANGA (ZSOURCEID COLLATE BINARY ASC, ZID COLLATE BINARY ASC)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS Z_Category_byCategoryTitle
+        ON ZCATEGORY (ZTITLE COLLATE BINARY ASC)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS Z_Track_byTrackIdentity
+        ON ZTRACK (ZID COLLATE BINARY ASC, ZTRACKERID COLLATE BINARY ASC)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS Z_MangaUpdate_byChapterIdentity
+        ON ZMANGAUPDATE (ZSOURCEID COLLATE BINARY ASC, ZMANGAID COLLATE BINARY ASC, ZCHAPTERID COLLATE BINARY ASC)
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS Z_MangaUpdate_byDate
+        ON ZMANGAUPDATE (ZDATE COLLATE BINARY ASC)
         """
     ]
 

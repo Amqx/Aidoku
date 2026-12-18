@@ -21,35 +21,80 @@ extension CoreDataManager {
 
     /// Remove all history objects from manga not in library
     func clearHistoryExcludingLibrary(context: NSManagedObjectContext) {
-        let request = HistoryObject.fetchRequest()
-
-        let pairPredicates = self.getLibraryManga(context: context).compactMap { mangaObj -> NSCompoundPredicate? in
+        let libraryKeys = Set(getLibraryManga(context: context).compactMap { mangaObj -> MangaIdentifier? in
             guard
                 let mangaId = mangaObj.manga?.id,
                 let sourceId = mangaObj.manga?.sourceId
             else {
                 return nil
             }
-            return NSCompoundPredicate(andPredicateWithSubpredicates: [
-                NSPredicate(format: "mangaId == %@", mangaId),
-                NSPredicate(format: "sourceId == %@", sourceId)
-            ])
-        }
+            return MangaIdentifier(sourceKey: sourceId, mangaKey: mangaId)
+        })
 
-        let excludePredicate: NSPredicate
-        if pairPredicates.isEmpty {
-            // if nothing in library, don't exclude anything
-            excludePredicate = NSPredicate(value: true)
-        } else {
-            // NOT ((mangaId == a AND sourceId == b) OR (mangaId == c AND sourceId == d) OR ...)
-            let orPredicate = NSCompoundPredicate(orPredicateWithSubpredicates: pairPredicates)
-            excludePredicate = NSCompoundPredicate(notPredicateWithSubpredicate: orPredicate)
-        }
-
-        request.predicate = excludePredicate
-        clear(request: request, context: context)
+        // if nothing in library, nothing is excluded
+        clearExcludingLibrary(
+            request: HistoryObject.fetchRequest(),
+            mangaKeyProperty: "mangaId",
+            libraryKeys: libraryKeys,
+            context: context
+        )
         clearCachedMetadata(context: context)
         clearHistoryCacheExcludingLibrary(context: context)
+    }
+
+    /// Batch deletes every object matching `request` whose (sourceId, manga id) pair is not in `libraryKeys`.
+    ///
+    /// The pairs are compared in memory instead of through one predicate term per library manga, which
+    /// doesn't scale to large libraries (sqlite limits expression depth).
+    func clearExcludingLibrary<T: NSManagedObject>(
+        request: NSFetchRequest<T>,
+        mangaKeyProperty: String,
+        libraryKeys: Set<MangaIdentifier>,
+        context: NSManagedObjectContext
+    ) {
+        guard let entityName = request.entityName else { return }
+        if libraryKeys.isEmpty {
+            clear(request: request, context: context)
+            return
+        }
+
+        let objectIdExpression = NSExpressionDescription()
+        objectIdExpression.name = "objectID"
+        objectIdExpression.expression = NSExpression.expressionForEvaluatedObject()
+        objectIdExpression.expressionResultType = .objectIDAttributeType
+
+        let fetchRequest = NSFetchRequest<NSDictionary>(entityName: entityName)
+        fetchRequest.resultType = .dictionaryResultType
+        fetchRequest.propertiesToFetch = ["sourceId", mangaKeyProperty, objectIdExpression]
+        fetchRequest.fetchBatchSize = Self.fetchBatchSize
+
+        let rows: [NSDictionary]
+        do {
+            rows = try context.fetch(fetchRequest)
+        } catch {
+            LogManager.logger.error("CoreDataManager.clearExcludingLibrary: \(error.localizedDescription)")
+            return
+        }
+
+        var objectIds: [NSManagedObjectID] = []
+        for row in rows {
+            guard
+                let objectId = row["objectID"] as? NSManagedObjectID,
+                let sourceId = row["sourceId"] as? String,
+                let mangaId = row[mangaKeyProperty] as? String
+            else { continue }
+            if !libraryKeys.contains(MangaIdentifier(sourceKey: sourceId, mangaKey: mangaId)) {
+                objectIds.append(objectId)
+            }
+        }
+
+        for batch in objectIds.chunked(into: Self.fetchBatchSize) {
+            do {
+                _ = try context.execute(NSBatchDeleteRequest(objectIDs: batch))
+            } catch {
+                LogManager.logger.error("CoreDataManager.clearExcludingLibrary: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// Gets all history objects.

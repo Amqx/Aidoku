@@ -92,41 +92,20 @@ extension CoreDataManager {
 
     /// Clear cache entries for manga that are not currently in the library.
     func clearHistoryCacheExcludingLibrary(context: NSManagedObjectContext) {
-        let libraryMangaIds = getLibraryManga(context: context).compactMap(\.manga?.identifier)
-        let excludePredicate: NSPredicate
-        if libraryMangaIds.isEmpty {
-            excludePredicate = NSPredicate(value: true)
-        } else {
-            let pairPredicates = libraryMangaIds.map {
-                NSCompoundPredicate(andPredicateWithSubpredicates: [
-                    NSPredicate(format: "sourceId == %@", $0.sourceKey),
-                    NSPredicate(format: "id == %@", $0.mangaKey)
-                ])
-            }
-            excludePredicate = NSCompoundPredicate(
-                notPredicateWithSubpredicate: NSCompoundPredicate(orPredicateWithSubpredicates: pairPredicates)
-            )
-        }
+        let libraryKeys = Set(getLibraryManga(context: context).compactMap(\.manga?.identifier))
 
-        let mangaRequest = CachedMangaObject.fetchRequest()
-        mangaRequest.predicate = excludePredicate
-        clear(request: mangaRequest, context: context)
-
-        let chapterRequest = CachedChapterObject.fetchRequest()
-        if libraryMangaIds.isEmpty {
-            chapterRequest.predicate = NSPredicate(value: true)
-        } else {
-            let pairPredicates = libraryMangaIds.map {
-                NSCompoundPredicate(andPredicateWithSubpredicates: [
-                    NSPredicate(format: "sourceId == %@", $0.sourceKey),
-                    NSPredicate(format: "mangaId == %@", $0.mangaKey)
-                ])
-            }
-            chapterRequest.predicate = NSCompoundPredicate(
-                notPredicateWithSubpredicate: NSCompoundPredicate(orPredicateWithSubpredicates: pairPredicates)
-            )
-        }
-        clear(request: chapterRequest, context: context)
+        clearExcludingLibrary(
+            request: CachedMangaObject.fetchRequest(),
+            mangaKeyProperty: "id",
+            libraryKeys: libraryKeys,
+            context: context
+        )
+        clearExcludingLibrary(
+            request: CachedChapterObject.fetchRequest(),
+            mangaKeyProperty: "mangaId",
+            libraryKeys: libraryKeys,
+            context: context
+        )
     }
 
     func removeHistoryCache(mangaId: MangaIdentifier, context: NSManagedObjectContext) {
