@@ -42,6 +42,14 @@ struct BackgroundTaskCompletionTests {
         #expect(results.values.count == 1)
     }
 
+    @Test func isFinishedReflectsCompletion() {
+        let completion = BackgroundTaskCompletion { _ in }
+
+        #expect(!completion.isFinished)
+        completion.finish(success: true)
+        #expect(completion.isFinished)
+    }
+
     private final class Results: @unchecked Sendable {
         private let lock = NSLock()
         private var storage: [Bool] = []

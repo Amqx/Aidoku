@@ -16,6 +16,13 @@ final class BackgroundTaskCompletion: @unchecked Sendable {
         self.completion = completion
     }
 
+    /// Whether `finish(success:)` has already been called.
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return completion == nil
+    }
+
     func finish(success: Bool) {
         lock.lock()
         let completion = self.completion

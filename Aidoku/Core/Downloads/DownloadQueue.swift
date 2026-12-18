@@ -348,10 +348,10 @@ extension DownloadQueue {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: nil) { @Sendable [weak self] task in
             guard let self, let task = task as? BGContinuedProcessingTask else { return }
 
-            let completion = BackgroundTaskCompletion(task: task)
+            let completion = BackgroundTaskCompletion { task.setTaskCompleted(success: $0) }
 
             task.expirationHandler = {
-                completion.complete(success: false)
+                completion.finish(success: false)
                 Task {
                     await DownloadManager.shared.pauseDownloads()
                     await self.setBackgroundTask(nil)
@@ -368,10 +368,10 @@ extension DownloadQueue {
                 await self.waitUntilQueueEmpty()
 
                 // if the task expired, the expiration handler already cleaned up
-                guard !completion.isCompleted else { return }
+                guard !completion.isFinished else { return }
                 await self.setBackgroundTask(nil)
 
-                completion.complete(success: true)
+                completion.finish(success: true)
             }
         }
     }
@@ -445,33 +445,3 @@ extension DownloadQueue: DownloadTaskDelegate {
         NotificationCenter.default.post(name: .downloadProgressed, object: download)
     }
 }
-
-#if !targetEnvironment(simulator)
-// ensures a background task is marked completed exactly once
-@available(iOS 26.0, *)
-private final class BackgroundTaskCompletion: @unchecked Sendable {
-    private let lock = NSLock()
-    private let task: BGContinuedProcessingTask
-    private var completed = false
-
-    init(task: BGContinuedProcessingTask) {
-        self.task = task
-    }
-
-    var isCompleted: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return completed
-    }
-
-    func complete(success: Bool) {
-        lock.lock()
-        let shouldComplete = !completed
-        completed = true
-        lock.unlock()
-        if shouldComplete {
-            task.setTaskCompleted(success: success)
-        }
-    }
-}
-#endif
