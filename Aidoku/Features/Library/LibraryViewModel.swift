@@ -420,7 +420,10 @@ extension LibraryViewModel {
 
     // updates unread counts and manga sort order for history change
     func updateHistory(for manga: [MangaInfo], read: Bool) async {
-        let currentManga = self.manga + self.pinnedManga
+        var hashById: [MangaIdentifier: Int] = [:]
+        for info in self.manga + self.pinnedManga where hashById[info.id] == nil {
+            hashById[info.id] = info.hashValue
+        }
         let unreadCounts = await withTaskGroup(of: (Int, Int)?.self, returning: [Int: Int].self) { group in
             for item in manga {
                 group.addTask {
@@ -438,8 +441,8 @@ extension LibraryViewModel {
                             )
                         }
                     }
-                    if let info = currentManga.first(where: { $0.id == item.id }) {
-                        return (info.hashValue, await getUnreadCount())
+                    if let hash = hashById[item.id] {
+                        return (hash, await getUnreadCount())
                     } else {
                         return nil
                     }
@@ -453,21 +456,27 @@ extension LibraryViewModel {
             return ret
         }
         await MainActor.run {
-            for count in unreadCounts {
-                if let pinnedIndex = pinnedManga.firstIndex(where: { $0.hashValue == count.key }) {
-                    pinnedManga[pinnedIndex].unread = count.value
-                    if read && sortMethod == .lastRead && pinnedIndex != 0 {
-                        let manga = pinnedManga.remove(at: pinnedIndex)
-                        pinnedManga.insert(manga, at: 0)
-                    }
-                } else if let mangaIndex = self.manga.firstIndex(where: { $0.hashValue == count.key }) {
-                    self.manga[mangaIndex].unread = count.value
-                    if read && sortMethod == .lastRead && mangaIndex != 0 {
-                        let manga = self.manga.remove(at: mangaIndex)
-                        self.manga.insert(manga, at: 0)
+            let moveToFront = read && sortMethod == .lastRead
+            // single pass per array; pinned entries take priority over unpinned ones
+            func apply(to list: inout [MangaInfo], skipping: Set<Int>) -> Set<Int> {
+                var found = Set<Int>()
+                var moved: [MangaInfo] = []
+                var rest: [MangaInfo] = []
+                for var item in list {
+                    let key = item.hashValue
+                    if !skipping.contains(key), !found.contains(key), let count = unreadCounts[key] {
+                        found.insert(key)
+                        item.unread = count
+                        if moveToFront { moved.append(item) } else { rest.append(item) }
+                    } else {
+                        rest.append(item)
                     }
                 }
+                list = moveToFront ? moved + rest : rest
+                return found
             }
+            let handled = apply(to: &pinnedManga, skipping: [])
+            _ = apply(to: &self.manga, skipping: handled)
         }
         if pinType == .unread || activeFilters.contains(where: { $0.type == .hasUnread }) {
             await loadLibrary()
