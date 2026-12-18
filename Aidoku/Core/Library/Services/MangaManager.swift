@@ -65,13 +65,12 @@ actor MangaManager {
         let sorted = sortAscending ? chapters : chapters.reversed()
 
         return sorted.first(where: { chapter in
+            // check cheap conditions before stat-ing the filesystem
+            let isCompleted = readingHistory[chapter.id]?.page ?? 0 == -1
+            if isCompleted { return false }
+            if !chapter.locked { return true }
             let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
-            let isDownloaded = DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
-            let isUnlocked = !chapter.locked || isDownloaded
-            let history = readingHistory[chapter.id]
-            let isCompleted = history?.page ?? 0 == -1
-
-            return isUnlocked && !isCompleted
+            return DownloadManager.shared.getDownloadStatus(for: identifier) == .finished
         })
     }
 
@@ -636,113 +635,57 @@ extension MangaManager {
         guard !Task.isCancelled else { return }
 
         let total = filteredManga.count
-        var completed = 0
 
         let isBackground = await UIApplication.shared.applicationState != .active
         let notificationsEnabled = isBackground && NotificationManager.shared.isEnabled()
-        var pendingNotifications: [NotificationManager.NewChaptersSummary] = []
 
-        let newDetails = await {
-            var results: [Int: AidokuRunner.Manga] = [:]
-            let progress = Progress(totalUnitCount: Int64(total))
+        let tracker = LibraryRefreshTracker(
+            total: total,
+            notificationsEnabled: notificationsEnabled,
+            onProgress: onLibraryRefreshProgress
+        )
 
-            for manga in filteredManga {
-                guard !Task.isCancelled else { return results }
-                await updateLibraryRefreshProgress(progress, title: manga.title)
-                guard !Task.isCancelled else { return results }
-
-                guard
-                    let newManga = try? await SourceManager.shared.source(for: manga.sourceId)?
-                        .getMangaUpdate(manga: manga.toNew(), needsDetails: updateMetadata, needsChapters: true)
-                else {
-                    guard !Task.isCancelled else { return results }
-                    completed += 1
-                    progress.completedUnitCount = Int64(completed)
-                    await updateLibraryRefreshProgress(progress, title: manga.title)
-                    continue
-                }
-
-                guard !Task.isCancelled else { return results }
-
-                if updateMetadata {
-                    results[manga.hashValue] = newManga
-                }
-
-                let mangaId = manga.identifier
-                let mangaTitle = manga.title
-
-                let summary = await CoreDataManager.shared.container.performBackgroundTask { context -> NotificationManager.NewChaptersSummary? in
-                    guard
-                        let libraryObject = CoreDataManager.shared.getLibraryManga(
-                            mangaId: mangaId,
-                            context: context
-                        ),
-                        let mangaObject = libraryObject.manga
-                    else {
-                        return nil
-                    }
-
-                    // update details
-                    if updateMetadata {
-                        mangaObject.load(from: newManga)
-                    }
-
-                    // update chapters
-                    guard let chapters = newManga.chapters, !chapters.isEmpty else { return nil }
-
-                    let newChapters = CoreDataManager.shared.setChapters(
-                        chapters,
-                        mangaId: mangaId,
-                        context: context
-                    )
-                    var notifiableCount = 0
-                    if !newChapters.isEmpty {
-                        // add manga updates
-                        let scanlatorFilter = mangaObject.scanlatorFilter ?? []
-                        for chapter in newChapters
-                        where
-                            mangaObject.langFilter != nil ? chapter.lang == mangaObject.langFilter : true
-                            && !scanlatorFilter.isEmpty ? scanlatorFilter.contains(chapter.scanlator ?? "") : true
-                        {
-                            CoreDataManager.shared.createMangaUpdate(
-                                mangaId: mangaId,
-                                chapterObject: chapter,
-                                context: context
-                            )
-                            notifiableCount += 1
-                        }
-                        libraryObject.lastChapter = chapters.compactMap { $0.dateUploaded }.max()
-                        libraryObject.lastUpdatedChapters = Date.now
-                    }
-
-                    if updateMetadata || !newChapters.isEmpty {
-                        libraryObject.lastUpdated = Date.now
-                    }
-
-                    if context.hasChanges {
-                        try? context.save()
-                    }
-
-                    guard notifiableCount > 0 else { return nil }
-                    let title = mangaObject.title.isEmpty ? (mangaTitle ?? "") : mangaObject.title
-                    return NotificationManager.NewChaptersSummary(
-                        mangaIdentifier: mangaId,
-                        mangaTitle: title,
-                        chapterCount: notifiableCount
-                    )
-                }
-
-                if notificationsEnabled, let summary {
-                    pendingNotifications.append(summary)
-                }
-
-                completed += 1
-                progress.completedUnitCount = Int64(completed)
-                await updateLibraryRefreshProgress(progress, title: manga.title)
+        // group by source so each source is processed serially, while different sources run in parallel
+        var groups: [[LibraryRefreshItem]] = []
+        var groupIndexes: [String: Int] = [:]
+        for manga in filteredManga {
+            let item = LibraryRefreshItem(
+                hash: manga.hashValue,
+                manga: manga.toNew(),
+                identifier: manga.identifier,
+                title: manga.title,
+                sourceId: manga.sourceId
+            )
+            if let index = groupIndexes[manga.sourceId] {
+                groups[index].append(item)
+            } else {
+                groupIndexes[manga.sourceId] = groups.count
+                groups.append([item])
             }
+        }
 
-            return results
-        }()
+        let maxConcurrentSources = 4
+        await withTaskGroup(of: Void.self) { taskGroup in
+            var nextGroup = 0
+            func addNext() {
+                guard nextGroup < groups.count else { return }
+                let items = groups[nextGroup]
+                nextGroup += 1
+                taskGroup.addTask {
+                    await Self.refreshLibraryItems(items, updateMetadata: updateMetadata, tracker: tracker)
+                }
+            }
+            for _ in 0..<maxConcurrentSources {
+                addNext()
+            }
+            while await taskGroup.next() != nil {
+                guard !Task.isCancelled else { break }
+                addNext()
+            }
+        }
+
+        let newDetails = await tracker.results
+        let pendingNotifications = await tracker.pendingNotifications
 
         if notificationsEnabled, !pendingNotifications.isEmpty {
             await NotificationManager.shared.notifyNewChapters(pendingNotifications)
@@ -757,6 +700,151 @@ extension MangaManager {
 
         if !Task.isCancelled {
             AppSettings.library.lastUpdated.set(Date.now)
+        }
+    }
+
+    private struct LibraryRefreshItem: Sendable {
+        let hash: Int
+        let manga: AidokuRunner.Manga
+        let identifier: MangaIdentifier
+        let title: String?
+        let sourceId: String
+    }
+
+    // shared state for concurrent library refresh groups
+    private actor LibraryRefreshTracker {
+        private(set) var results: [Int: AidokuRunner.Manga] = [:]
+        private(set) var pendingNotifications: [NotificationManager.NewChaptersSummary] = []
+
+        private let progress: Progress
+        private let notificationsEnabled: Bool
+        private let onProgress: (@MainActor (Progress, String?) -> Void)?
+        private var completed = 0
+
+        init(
+            total: Int,
+            notificationsEnabled: Bool,
+            onProgress: (@MainActor (Progress, String?) -> Void)?
+        ) {
+            self.progress = Progress(totalUnitCount: Int64(total))
+            self.notificationsEnabled = notificationsEnabled
+            self.onProgress = onProgress
+        }
+
+        func begin(title: String?) async {
+            await onProgress?(progress, title)
+        }
+
+        func finish(
+            title: String?,
+            hash: Int,
+            details: AidokuRunner.Manga?,
+            summary: NotificationManager.NewChaptersSummary?
+        ) async {
+            if let details {
+                results[hash] = details
+            }
+            if notificationsEnabled, let summary {
+                pendingNotifications.append(summary)
+            }
+            completed += 1
+            progress.completedUnitCount = Int64(completed)
+            await onProgress?(progress, title)
+        }
+    }
+
+    // processes the manga of a single source one after another
+    private static func refreshLibraryItems(
+        _ items: [LibraryRefreshItem],
+        updateMetadata: Bool,
+        tracker: LibraryRefreshTracker
+    ) async {
+        for item in items {
+            guard !Task.isCancelled else { return }
+            await tracker.begin(title: item.title)
+            guard !Task.isCancelled else { return }
+
+            guard
+                let newManga = try? await SourceManager.shared.source(for: item.sourceId)?
+                    .getMangaUpdate(manga: item.manga, needsDetails: updateMetadata, needsChapters: true)
+            else {
+                guard !Task.isCancelled else { return }
+                await tracker.finish(title: item.title, hash: item.hash, details: nil, summary: nil)
+                continue
+            }
+
+            guard !Task.isCancelled else { return }
+
+            let mangaId = item.identifier
+            let mangaTitle = item.title
+
+            let summary = await CoreDataManager.shared.container.performBackgroundTask { context -> NotificationManager.NewChaptersSummary? in
+                guard
+                    let libraryObject = CoreDataManager.shared.getLibraryManga(
+                        mangaId: mangaId,
+                        context: context
+                    ),
+                    let mangaObject = libraryObject.manga
+                else {
+                    return nil
+                }
+
+                // update details
+                if updateMetadata {
+                    mangaObject.load(from: newManga)
+                }
+
+                // update chapters
+                guard let chapters = newManga.chapters, !chapters.isEmpty else { return nil }
+
+                let newChapters = CoreDataManager.shared.setChapters(
+                    chapters,
+                    mangaId: mangaId,
+                    context: context
+                )
+                var notifiableCount = 0
+                if !newChapters.isEmpty {
+                    // add manga updates
+                    let scanlatorFilter = mangaObject.scanlatorFilter ?? []
+                    for chapter in newChapters
+                    where
+                        (mangaObject.langFilter != nil ? chapter.lang == mangaObject.langFilter : true)
+                        && (!scanlatorFilter.isEmpty ? scanlatorFilter.contains(chapter.scanlator ?? "") : true)
+                    {
+                        CoreDataManager.shared.createMangaUpdate(
+                            mangaId: mangaId,
+                            chapterObject: chapter,
+                            context: context
+                        )
+                        notifiableCount += 1
+                    }
+                    libraryObject.lastChapter = chapters.compactMap { $0.dateUploaded }.max()
+                    libraryObject.lastUpdatedChapters = Date.now
+                }
+
+                if updateMetadata || !newChapters.isEmpty {
+                    libraryObject.lastUpdated = Date.now
+                }
+
+                if context.hasChanges {
+                    try? context.save()
+                }
+
+                guard notifiableCount > 0 else { return nil }
+                let title = mangaObject.title.isEmpty ? (mangaTitle ?? "") : mangaObject.title
+                return NotificationManager.NewChaptersSummary(
+                    mangaIdentifier: mangaId,
+                    mangaTitle: title,
+                    chapterCount: notifiableCount
+                )
+            }
+
+            await tracker.finish(
+                title: item.title,
+                hash: item.hash,
+                details: updateMetadata ? newManga : nil,
+                summary: summary
+            )
         }
     }
 
