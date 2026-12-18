@@ -127,7 +127,8 @@ extension MigrateSelectSeriesView {
                     source: source,
                     coverImage: item.cover ?? "",
                     width: coverWidth,
-                    height: coverHeight
+                    height: coverHeight,
+                    downsampleWidth: 84
                 )
 
                 Text(item.title)

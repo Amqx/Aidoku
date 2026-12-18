@@ -30,7 +30,7 @@ struct MangaGridItem: View {
                 SourceImageView(
                     source: source,
                     imageUrl: coverImage,
-                    downsampleWidth: 400, // reduces stuttering caused by rendering large images
+                    downsampleWidth: 250, // reduces stuttering caused by rendering large images (points, so ~750px on @3x)
                     isMangaCover: true
                 )
             }

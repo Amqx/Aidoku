@@ -34,7 +34,8 @@ struct MangaUpdateItemView: View {
                 source: manga.flatMap { SourceManager.shared.store.source(for: $0.sourceKey) },
                 coverImage: manga?.cover ?? "",
                 width: coverWidth,
-                height: coverHeight
+                height: coverHeight,
+                downsampleWidth: 112 // 2x the larger side, leaves room for landscape covers filling the square
             )
             .padding(.trailing, 6)
 

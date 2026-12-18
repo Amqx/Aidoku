@@ -85,9 +85,34 @@ extension SourceManager {
         let objects: [SourceObjectData] = await CoreDataManager.shared.container.performBackgroundTask { context in
             CoreDataManager.shared.getSources(context: context).map { $0.toData() }
         }
+        let enabled = objects.filter { !disabledSourceKeys.contains($0.id) }
+
+        // instantiate sources concurrently (each gets its own wasm runtime), bounded so we don't
+        // spike memory/cpu; results are kept by index so duplicate handling stays deterministic
+        let maxConcurrent = 4
+        var loaded = [AidokuRunner.Source?](repeating: nil, count: enabled.count)
+        await withTaskGroup(of: (Int, AidokuRunner.Source?).self) { group in
+            var next = 0
+            while next < min(maxConcurrent, enabled.count) {
+                let index = next
+                let dbSource = enabled[index]
+                group.addTask { (index, await dbSource.toNewSource()) }
+                next += 1
+            }
+            while let (index, source) = await group.next() {
+                loaded[index] = source
+                if next < enabled.count {
+                    let nextIndex = next
+                    let dbSource = enabled[nextIndex]
+                    group.addTask { (nextIndex, await dbSource.toNewSource()) }
+                    next += 1
+                }
+            }
+        }
+
         var sourcesByKey: [String: AidokuRunner.Source] = [:]
-        for dbSource in objects where !disabledSourceKeys.contains(dbSource.id) {
-            if let source = await dbSource.toNewSource() {
+        for (dbSource, source) in zip(enabled, loaded) {
+            if let source {
                 if sourcesByKey[source.key] != nil {
                     // remove duplicate coredata sources
                     CoreDataManager.shared.remove(dbSource.objectID)

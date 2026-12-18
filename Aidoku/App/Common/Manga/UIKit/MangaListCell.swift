@@ -385,6 +385,17 @@ extension MangaListCell {
 }
 
 extension MangaListCell {
+    /// Sizes the decode to the cover itself (not the row), cropping to a square in compact mode.
+    private func coverResizeProcessor() -> ImageProcessing {
+        let height = compact ? Self.compactCoverHeight : Self.coverHeight
+        let width = compact ? height : height * 2/3
+        return ImageProcessors.Resize(
+            size: CGSize(width: width, height: height),
+            contentMode: .aspectFill,
+            crop: compact
+        )
+    }
+
     private func loadImage(url: URL?, for identifier: MangaIdentifier) async {
         guard self.identifier == identifier else { return }
         guard let url else {
@@ -410,6 +421,21 @@ extension MangaListCell {
         imageTask = nil
         self.coverImageView.stopAnimatingGIF()
 
+        // show memory-cached covers immediately instead of waiting for sources to finish loading
+        let fastRequest = ImageRequest(
+            urlRequest: URLRequest(url: url),
+            processors: [coverResizeProcessor()],
+            userInfo: [.processesKey: false, .isMangaCover: true]
+        )
+        if let container = ImagePipeline.shared.cache.cachedImage(for: fastRequest, caches: [.memory]) {
+            self.url = url.absoluteString
+            self.coverImageView.image = container.image
+            if container.type == .gif, let data = container.data {
+                self.coverImageView.animate(withGIFData: data)
+            }
+            return
+        }
+
         let source = await SourceManager.shared.source(for: identifier.sourceKey)
         guard self.identifier == identifier, imageLoadVersion == loadVersion else { return }
 
@@ -430,7 +456,7 @@ extension MangaListCell {
 
         self.url = (urlRequest.url ?? url).absoluteString
 
-        var processors: [ImageProcessing] = [ImageProcessors.Resize(width: bounds.width)]
+        var processors: [ImageProcessing] = [coverResizeProcessor()]
         if let source, source.features.processesCovers {
             processors.append(CoverInterceptorProcessor(source: source))
         }

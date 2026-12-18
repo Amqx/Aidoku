@@ -42,7 +42,8 @@ struct ChapterTableCell: View {
                     source: source,
                     coverImage: thumbnail,
                     width: 40,
-                    height: 40
+                    height: 40,
+                    downsampleWidth: 80
                 )
             }
 

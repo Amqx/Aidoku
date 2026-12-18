@@ -270,6 +270,21 @@ extension MangaGridCell {
         imageTask = nil
         self.imageView.stopAnimatingGIF()
 
+        // show memory-cached covers immediately instead of waiting for sources to finish loading
+        let fastRequest = ImageRequest(
+            urlRequest: URLRequest(url: url),
+            processors: [ImageProcessors.Resize(width: bounds.width)],
+            userInfo: [.processesKey: false, .isMangaCover: true]
+        )
+        if let container = ImagePipeline.shared.cache.cachedImage(for: fastRequest, caches: [.memory]) {
+            self.url = url.absoluteString
+            self.imageView.image = container.image
+            if container.type == .gif, let data = container.data {
+                self.imageView.animate(withGIFData: data)
+            }
+            return
+        }
+
         let source = await SourceManager.shared.source(for: identifier.sourceKey)
         guard self.identifier == identifier, imageLoadVersion == loadVersion else { return }
 
