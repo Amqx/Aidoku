@@ -335,18 +335,22 @@ extension DownloadedMangaView.ViewModel {
                     let chapters = output.object as? [ChapterIdentifier]
                 else { return }
                 let date = Int(Date().timeIntervalSince1970)
+                var history = self.readingHistory
                 for chapterId in chapters where chapterId.mangaIdentifier == self.manga.mangaIdentifier {
-                    self.readingHistory[chapterId.chapterKey] = (page: -1, date: date)
+                    history[chapterId.chapterKey] = (page: -1, date: date)
                 }
+                self.readingHistory = history
             }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: .historyRemoved)
             .sink { [weak self] output in
                 guard let self else { return }
                 if let chapters = output.object as? [ChapterIdentifier] {
+                    var history = self.readingHistory
                     for chapterId in chapters where chapterId.mangaIdentifier == self.manga.mangaIdentifier {
-                        self.readingHistory.removeValue(forKey: chapterId.chapterKey)
+                        history.removeValue(forKey: chapterId.chapterKey)
                     }
+                    self.readingHistory = history
                 } else if
                     let mangaId = output.object as? MangaIdentifier,
                     mangaId == self.manga.mangaIdentifier

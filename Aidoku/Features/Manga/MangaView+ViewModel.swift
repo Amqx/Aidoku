@@ -193,9 +193,11 @@ extension MangaView.ViewModel {
                         return
                     }
                     let date = Int(Date().timeIntervalSince1970)
+                    var history = self.readingHistory
                     for chapterId in chapters where chapterId.mangaIdentifier == self.manga.identifier {
-                        self.readingHistory[chapterId.chapterKey] = (page: -1, date: date)
+                        history[chapterId.chapterKey] = (page: -1, date: date)
                     }
+                    self.readingHistory = history
                     self.updateReadButton()
                     self.checkForAllReadMarkOpened()
                 }
@@ -207,9 +209,11 @@ extension MangaView.ViewModel {
                 guard let self else { return }
                 Task { @MainActor in
                     if let chapters = output.object as? [ChapterIdentifier] {
+                        var history = self.readingHistory
                         for chapterId in chapters where chapterId.mangaIdentifier == self.manga.identifier {
-                            self.readingHistory.removeValue(forKey: chapterId.chapterKey)
+                            history.removeValue(forKey: chapterId.chapterKey)
                         }
+                        self.readingHistory = history
                     } else if
                         let mangaId = output.object as? MangaIdentifier,
                         mangaId == self.manga.identifier
@@ -271,10 +275,15 @@ extension MangaView.ViewModel {
                             nil
                         }
                     }
+                    guard !chapters.isEmpty else { return }
+                    var status = self.downloadStatus
+                    var progress = self.downloadProgress
                     for chapter in chapters {
-                        self.downloadStatus[chapter.key] = .queued
-                        self.downloadProgress[chapter.key] = 0
+                        status[chapter.key] = .queued
+                        progress[chapter.key] = 0
                     }
+                    self.downloadStatus = status
+                    self.downloadProgress = progress
                 }
             }
             .store(in: &cancellables)
@@ -289,8 +298,20 @@ extension MangaView.ViewModel {
                     else {
                         return
                     }
-                    self.downloadStatus[download.chapterIdentifier.chapterKey] = .downloading
-                    self.downloadProgress[download.chapterIdentifier.chapterKey] = Float(download.progress) / Float(download.total)
+                    let key = download.chapterIdentifier.chapterKey
+                    if self.downloadStatus[key] != .downloading {
+                        self.downloadStatus[key] = .downloading
+                    }
+                    let progress = Float(download.progress) / Float(download.total)
+                    // only publish when the rounded percentage changes, or on completion
+                    let oldProgress = self.downloadProgress[key]
+                    if progress >= 1 {
+                        if oldProgress != progress {
+                            self.downloadProgress[key] = progress
+                        }
+                    } else if oldProgress == nil || Int(progress * 100) != Int((oldProgress ?? 0) * 100) {
+                        self.downloadProgress[key] = progress
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -560,8 +581,8 @@ extension MangaView.ViewModel {
                                 // add manga updates
                                 for chapter in newChapters
                                 where
-                                    chapterLangFilter != nil ? chapter.lang == chapterLangFilter : true
-                                    && !chapterScanlatorFilter.isEmpty ? chapterScanlatorFilter.contains(chapter.scanlator ?? "") : true
+                                    (chapterLangFilter != nil ? chapter.lang == chapterLangFilter : true)
+                                    && (!chapterScanlatorFilter.isEmpty ? chapterScanlatorFilter.contains(chapter.scanlator ?? "") : true)
                                 {
                                     CoreDataManager.shared.createMangaUpdate(
                                         mangaId: mangaId,
@@ -636,11 +657,27 @@ extension MangaView.ViewModel {
     }
 
     private func loadDownloadStatus() async {
-        for chapter in (manga.chapters ?? chapters) + otherDownloadedChapters {
-            downloadStatus[chapter.key] = DownloadManager.shared.getDownloadStatus(
-                for: .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
-            )
+        let sourceKey = manga.sourceKey
+        let mangaKey = manga.key
+        let chapterKeys = ((manga.chapters ?? chapters) + otherDownloadedChapters).map { $0.key }
+        let snapshot = downloadStatus
+        // getDownloadStatus is nonisolated and only stats the filesystem, so compute off the main thread
+        let statuses = await Task.detached(priority: .userInitiated) {
+            var result: [String: DownloadStatus] = [:]
+            result.reserveCapacity(chapterKeys.count)
+            for chapterKey in chapterKeys {
+                result[chapterKey] = DownloadManager.shared.getDownloadStatus(
+                    for: .init(sourceKey: sourceKey, mangaKey: mangaKey, chapterKey: chapterKey)
+                )
+            }
+            return result
+        }.value
+        var status = downloadStatus
+        // skip keys changed by notifications while the computation was running
+        for (key, value) in statuses where status[key] == snapshot[key] || status[key] == nil {
+            status[key] = value
         }
+        downloadStatus = status
     }
 
     private func loadBookmarked() async {
@@ -732,9 +769,11 @@ extension MangaView.ViewModel {
             manga: manga
         )
         let date = Int(Date().timeIntervalSince1970)
+        var history = readingHistory
         for chapter in chapters {
-            readingHistory[chapter.key] = (page: -1, date: date)
+            history[chapter.key] = (page: -1, date: date)
         }
+        readingHistory = history
         updateReadButton()
     }
 
@@ -745,9 +784,11 @@ extension MangaView.ViewModel {
                 .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: $0.key)
             }
         )
+        var history = readingHistory
         for chapter in chapters {
-            readingHistory[chapter.key] = nil
+            history[chapter.key] = nil
         }
+        readingHistory = history
         updateReadButton()
     }
 
@@ -783,10 +824,14 @@ extension MangaView.ViewModel {
 
     private func removeDownloads(_ notification: Notification) {
         if let chapters = notification.object as? [ChapterIdentifier] {
+            var progress = downloadProgress
+            var status = downloadStatus
             for chapter in chapters {
-                downloadProgress.removeValue(forKey: chapter.chapterKey)
-                downloadStatus[chapter.chapterKey] = DownloadStatus.none
+                progress.removeValue(forKey: chapter.chapterKey)
+                status[chapter.chapterKey] = DownloadStatus.none
             }
+            downloadProgress = progress
+            downloadStatus = status
         } else if
             let manga = notification.object as? MangaIdentifier,
             manga == self.manga.identifier

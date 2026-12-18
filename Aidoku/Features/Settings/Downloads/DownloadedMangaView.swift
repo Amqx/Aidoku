@@ -272,6 +272,13 @@ private struct ChapterRow: View {
         .contentShape(Rectangle())
     }
 
+    private static let downloadDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
     private func formatChapterSubtitle() -> String? {
         var components: [String] = []
 
@@ -281,10 +288,7 @@ private struct ChapterRow: View {
 
         // download date
         if let downloadDate = chapter.downloadDate {
-            let formatter = DateFormatter()
-            formatter.dateStyle = .medium
-            formatter.timeStyle = .none
-            components.append(formatter.string(from: downloadDate))
+            components.append(Self.downloadDateFormatter.string(from: downloadDate))
         }
 
         // file size

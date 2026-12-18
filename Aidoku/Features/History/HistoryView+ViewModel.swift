@@ -101,9 +101,7 @@ extension HistoryView.ViewModel {
                 guard let self else { return }
                 Task { @MainActor in
                     if let chapters = output.object as? [ChapterIdentifier] {
-                        for chapterId in chapters {
-                            self.removeStoredHistory(chapterId: chapterId)
-                        }
+                        self.removeStoredHistory(chapterIds: chapters)
                     } else if let mangaId = output.object as? MangaIdentifier {
                         self.removeStoredHistory(mangaId: mangaId)
                     }
@@ -270,6 +268,46 @@ extension HistoryView.ViewModel {
         return nil
     }
 
+    // remove cached history entries for many chapters, refiltering each modified day once
+    private func removeStoredHistory(chapterIds: [ChapterIdentifier]) {
+        guard !chapterIds.isEmpty else { return }
+        // like the single chapter variant, only the first entry found for each chapter is removed
+        var remaining = Set(chapterIds)
+        var modifiedDays = Set<Int>()
+        var newHistoryData = historyData
+        var removedCount = 0
+        for (day, entries) in historyData {
+            guard !remaining.isEmpty else { break }
+            var kept: [HistoryEntry] = []
+            kept.reserveCapacity(entries.count)
+            var removedInDay = false
+            for entry in entries {
+                if remaining.remove(entry.chapterId) != nil {
+                    removedInDay = true
+                    removedCount += 1
+                } else {
+                    kept.append(entry)
+                }
+            }
+            if removedInDay {
+                newHistoryData[day] = kept
+                modifiedDays.insert(day)
+            }
+        }
+        guard !modifiedDays.isEmpty else { return }
+        historyData = newHistoryData
+        offset -= removedCount
+
+        var newFilteredHistory = filteredHistory
+        for day in modifiedDays {
+            newFilteredHistory[day] = HistorySection(
+                daysAgo: day,
+                entries: filterDay(entries: newHistoryData[day] ?? [])
+            )
+        }
+        filteredHistory = newFilteredHistory
+    }
+
     // remove all cached history entries for a manga
     private func removeStoredHistory(mangaId: MangaIdentifier) {
         var modifiedDays = Set<Int>()
@@ -371,10 +409,12 @@ extension HistoryView.ViewModel {
             await MainActor.run {
                 self.mangaCache[mangaId] = mangaDetails
                 if let chapters = newManga.chapters {
+                    var newChapterCache = self.chapterCache
                     for chapter in chapters where chapterIds.contains(chapter.key) {
                         let key = ChapterIdentifier(sourceKey: mangaId.sourceKey, mangaKey: mangaId.mangaKey, chapterKey: chapter.key)
-                        self.chapterCache[key] = chapter
+                        newChapterCache[key] = chapter
                     }
+                    self.chapterCache = newChapterCache
                 }
             }
         }
@@ -572,9 +612,8 @@ extension HistoryView.ViewModel {
     }
 
     private func addChapterCacheItems(_ newItems: [ChapterIdentifier: AidokuRunner.Chapter]) {
-        for (key, chapter) in newItems {
-            chapterCache[key] = chapter
-        }
+        guard !newItems.isEmpty else { return }
+        chapterCache.merge(newItems) { _, new in new }
     }
 
     private func setHistoryData(_ newHistoryData: [Int: [HistoryEntry]]) {
