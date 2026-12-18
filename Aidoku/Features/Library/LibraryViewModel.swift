@@ -256,6 +256,31 @@ extension LibraryViewModel {
 
             let actuallyEmpty = libraryObjects.isEmpty
 
+            // prefetch id sets once for filters that would otherwise need a query per manga
+            var trackedIds = Set<MangaIdentifier>()
+            var startedIds = Set<MangaIdentifier>()
+            if filters.contains(where: { $0.type == .tracking }) {
+                let trackRequest = TrackObject.fetchRequest()
+                trackRequest.propertiesToFetch = ["mangaId", "sourceId"]
+                for track in (try? context.fetch(trackRequest)) ?? [] {
+                    guard let sourceId = track.sourceId, let mangaId = track.mangaId else { continue }
+                    trackedIds.insert(MangaIdentifier(sourceKey: sourceId, mangaKey: mangaId))
+                }
+            }
+            if filters.contains(where: { $0.type == .started }) {
+                let historyRequest = NSFetchRequest<NSDictionary>(
+                    entityName: HistoryObject.fetchRequest().entityName ?? "History"
+                )
+                historyRequest.resultType = .dictionaryResultType
+                historyRequest.propertiesToFetch = ["mangaId", "sourceId"]
+                historyRequest.returnsDistinctResults = true
+                for row in (try? context.fetch(historyRequest)) ?? [] {
+                    if let mangaKey = row["mangaId"] as? String, let sourceKey = row["sourceId"] as? String {
+                        startedIds.insert(MangaIdentifier(sourceKey: sourceKey, mangaKey: mangaKey))
+                    }
+                }
+            }
+
             var ids = Set<MangaIdentifier>()
 
             main: for libraryObject in libraryObjects {
@@ -274,7 +299,9 @@ extension LibraryViewModel {
                     coverUrl: mangaObject.cover.flatMap { URL(string: $0) },
                     title: mangaObject.title,
                     author: mangaObject.author,
-                    url: mangaObject.url.flatMap { URL(string: $0) }
+                    url: mangaObject.url.flatMap { URL(string: $0) },
+                    langFilter: mangaObject.langFilter,
+                    scanlatorFilter: mangaObject.scanlatorFilter
                 )
 
                 sourceKeys.insert(mangaObject.sourceId)
@@ -290,15 +317,9 @@ extension LibraryViewModel {
                             // Apply these after the badge counts have loaded.
                             continue
                         case .tracking:
-                            condition = CoreDataManager.shared.hasTrack(
-                                mangaId: info.id,
-                                context: context
-                            )
+                            condition = trackedIds.contains(info.id)
                         case .started:
-                            condition = CoreDataManager.shared.hasHistory(
-                                mangaId: info.id,
-                                context: context
-                            )
+                            condition = startedIds.contains(info.id)
                         case .completed:
                             condition = mangaObject.status == AidokuRunner.PublishingStatus.completed.rawValue
                         case .source:
@@ -420,35 +441,30 @@ extension LibraryViewModel {
 
     // updates unread counts and manga sort order for history change
     func updateHistory(for manga: [MangaInfo], read: Bool) async {
-        var hashById: [MangaIdentifier: Int] = [:]
-        for info in self.manga + self.pinnedManga where hashById[info.id] == nil {
-            hashById[info.id] = info.hashValue
+        var currentById: [MangaIdentifier: MangaInfo] = [:]
+        for info in self.manga + self.pinnedManga where currentById[info.id] == nil {
+            currentById[info.id] = info
         }
-        let unreadCounts = await withTaskGroup(of: (Int, Int)?.self, returning: [Int: Int].self) { group in
+        let unreadCounts = await withTaskGroup(of: (MangaIdentifier, Int)?.self, returning: [MangaIdentifier: Int].self) { group in
             for item in manga {
+                // only manga currently in the library lists are updated
+                guard let current = currentById[item.id] else { continue }
+                let id = current.id
+                let lang = current.langFilter
+                let scanlators = current.scanlatorFilter
                 group.addTask {
-                    func getUnreadCount() async -> Int {
-                        await CoreDataManager.shared.container.performBackgroundTask { context in
-                            let filters = CoreDataManager.shared.getMangaChapterFilters(
-                                mangaId: item.id,
-                                context: context
-                            )
-                            return CoreDataManager.shared.unreadCount(
-                                mangaId: item.id,
-                                lang: filters.language,
-                                scanlators: filters.scanlators,
-                                context: context
-                            )
-                        }
+                    let count = await CoreDataManager.shared.container.performBackgroundTask { context in
+                        CoreDataManager.shared.unreadCount(
+                            mangaId: id,
+                            lang: lang,
+                            scanlators: scanlators,
+                            context: context
+                        )
                     }
-                    if let hash = hashById[item.id] {
-                        return (hash, await getUnreadCount())
-                    } else {
-                        return nil
-                    }
+                    return (id, count)
                 }
             }
-            var ret: [Int: Int] = [:]
+            var ret: [MangaIdentifier: Int] = [:]
             for await result in group {
                 guard let result = result else { continue }
                 ret[result.0] = result.1
@@ -458,12 +474,12 @@ extension LibraryViewModel {
         await MainActor.run {
             let moveToFront = read && sortMethod == .lastRead
             // single pass per array; pinned entries take priority over unpinned ones
-            func apply(to list: inout [MangaInfo], skipping: Set<Int>) -> Set<Int> {
-                var found = Set<Int>()
+            func apply(to list: inout [MangaInfo], skipping: Set<MangaIdentifier>) -> Set<MangaIdentifier> {
+                var found = Set<MangaIdentifier>()
                 var moved: [MangaInfo] = []
                 var rest: [MangaInfo] = []
                 for var item in list {
-                    let key = item.hashValue
+                    let key = item.id
                     if !skipping.contains(key), !found.contains(key), let count = unreadCounts[key] {
                         found.insert(key)
                         item.unread = count
@@ -496,22 +512,19 @@ extension LibraryViewModel {
         // fetch new unread counts
         let maximumContextCount = 4
         let chunkSize = max(1, (currentManga.count + maximumContextCount - 1) / maximumContextCount)
-        let unreadCounts = await withTaskGroup(of: [Int: Int].self) { group in
+        let unreadCounts = await withTaskGroup(of: [MangaIdentifier: Int].self) { group in
             for startIndex in stride(from: 0, to: currentManga.count, by: chunkSize) {
                 let endIndex = min(startIndex + chunkSize, currentManga.count)
                 let mangaChunk = Array(currentManga[startIndex..<endIndex])
                 group.addTask {
                     await CoreDataManager.shared.container.performBackgroundTask { @Sendable context in
-                        var unreadCounts: [Int: Int] = [:]
+                        var unreadCounts: [MangaIdentifier: Int] = [:]
                         for manga in mangaChunk {
-                            let filters = CoreDataManager.shared.getMangaChapterFilters(
+                            // filters were already fetched along with the manga object
+                            unreadCounts[manga.id] = CoreDataManager.shared.unreadCount(
                                 mangaId: manga.id,
-                                context: context
-                            )
-                            unreadCounts[manga.hashValue] = CoreDataManager.shared.unreadCount(
-                                mangaId: manga.id,
-                                lang: filters.language,
-                                scanlators: filters.scanlators,
+                                lang: manga.langFilter,
+                                scanlators: manga.scanlatorFilter,
                                 context: context
                             )
                         }
@@ -519,7 +532,7 @@ extension LibraryViewModel {
                     }
                 }
             }
-            var unreadCounts: [Int: Int] = [:]
+            var unreadCounts: [MangaIdentifier: Int] = [:]
             for await chunkUnreadCounts in group {
                 unreadCounts.merge(chunkUnreadCounts) { _, new in new }
             }
@@ -528,11 +541,11 @@ extension LibraryViewModel {
 
         // set unread counts
         for (i, manga) in self.manga.enumerated() {
-            guard let count = unreadCounts[manga.hashValue] else { continue }
+            guard let count = unreadCounts[manga.id] else { continue }
             self.manga[i].unread = count
         }
         for (i, manga) in self.pinnedManga.enumerated() {
-            guard let count = unreadCounts[manga.hashValue] else { continue }
+            guard let count = unreadCounts[manga.id] else { continue }
             self.pinnedManga[i].unread = count
         }
 
@@ -543,17 +556,26 @@ extension LibraryViewModel {
     }
 
     func fetchUnreads(for identifier: MangaIdentifier) async {
-        let unreadCount = await CoreDataManager.shared.container.performBackgroundTask { @Sendable context in
+        let (unreadCount, filters) = await CoreDataManager.shared.container.performBackgroundTask { @Sendable context in
             let filters = CoreDataManager.shared.getMangaChapterFilters(
                 mangaId: identifier,
                 context: context
             )
-            return CoreDataManager.shared.unreadCount(
+            let count = CoreDataManager.shared.unreadCount(
                 mangaId: identifier,
                 lang: filters.language,
                 scanlators: filters.scanlators,
                 context: context
             )
+            return (count, filters)
+        }
+        // keep the carried filters fresh
+        if let index = self.manga.firstIndex(where: { $0.id == identifier }) {
+            self.manga[index].langFilter = filters.language
+            self.manga[index].scanlatorFilter = filters.scanlators
+        } else if let index = self.pinnedManga.firstIndex(where: { $0.id == identifier }) {
+            self.pinnedManga[index].langFilter = filters.language
+            self.pinnedManga[index].scanlatorFilter = filters.scanlators
         }
         var didUpdate = false
         if let index = self.manga.firstIndex(where: { $0.id == identifier }) {

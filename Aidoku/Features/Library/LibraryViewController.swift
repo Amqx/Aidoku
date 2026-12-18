@@ -11,6 +11,12 @@ import SwiftUI
 import AidokuRunner
 
 class LibraryViewController: OldMangaCollectionViewController {
+    // coalesces notification-driven library reloads (e.g. many CloudKit import batches in a row)
+    private var libraryReloadTask: Task<Void, Never>?
+    private var libraryReloadNeedsFullUpdate = false
+    private var libraryReloadDirty = false
+    private var libraryReloadFirstPending: Date?
+    private var isReloadingLibrary = false
     let viewModel = LibraryViewModel()
 
     // MARK: Bar Buttons
@@ -328,19 +334,53 @@ class LibraryViewController: OldMangaCollectionViewController {
         addObserver(forName: .downloadsRemoved, using: updateDownloadCounts)
     }
 
+    /// Schedules a trailing-debounced library reload. A `fullUpdate` also refreshes settings and menus.
+    private func scheduleLibraryReload(fullUpdate: Bool) {
+        if fullUpdate {
+            libraryReloadNeedsFullUpdate = true
+        }
+        if isReloadingLibrary {
+            // a reload is in flight; run again once it finishes
+            libraryReloadDirty = true
+            return
+        }
+        // cap the total debounce so continuous notifications can't postpone the reload indefinitely
+        let firstPending = libraryReloadFirstPending ?? Date()
+        libraryReloadFirstPending = firstPending
+        let remaining = max(0, 2 - Date().timeIntervalSince(firstPending))
+        let delay = UInt64(min(0.4, remaining) * 1_000_000_000)
+        libraryReloadTask?.cancel()
+        libraryReloadTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.libraryReloadFirstPending = nil
+            self.isReloadingLibrary = true
+            repeat {
+                self.libraryReloadDirty = false
+                let fullUpdate = self.libraryReloadNeedsFullUpdate
+                self.libraryReloadNeedsFullUpdate = false
+                if fullUpdate {
+                    self.viewModel.reloadSettings()
+                }
+                await self.viewModel.loadLibrary()
+                if fullUpdate {
+                    self.updateEmptyStack()
+                }
+                self.updateDataSource()
+                if fullUpdate {
+                    self.updateMoreMenu()
+                    if #available(iOS 26.0, *) {
+                        self.updateFilterMenuState()
+                    }
+                }
+            } while self.libraryReloadDirty
+            self.isReloadingLibrary = false
+        }
+    }
+
     private func registerLibraryNotifications() {
         addObserver(forName: .updateLibrary) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                self.viewModel.reloadSettings()
-                await self.viewModel.loadLibrary()
-                self.updateEmptyStack()
-                self.updateDataSource()
-                self.updateMoreMenu()
-                if #available(iOS 26.0, *) {
-                    self.updateFilterMenuState()
-                }
-            }
+            self?.scheduleLibraryReload(fullUpdate: true)
         }
         addObserver(forName: .updateLibraryLock) { [weak self] _ in
             guard let self else { return }
@@ -437,11 +477,7 @@ class LibraryViewController: OldMangaCollectionViewController {
 
     private func registerHistoryNotifications() {
         addObserver(forName: .updateHistory) { [weak self] _ in
-            guard let self else { return }
-            Task { @MainActor in
-                await self.viewModel.loadLibrary()
-                self.updateDataSource()
-            }
+            self?.scheduleLibraryReload(fullUpdate: false)
         }
         addObserver(forName: .historyAdded) { [weak self] notification in
             guard let self, let chapters = notification.object as? [ChapterIdentifier] else { return }
@@ -784,6 +820,19 @@ extension LibraryViewController {
             }
 
             snapshot.appendItems(viewModel.manga, toSection: .regular)
+        }
+
+        // items are identified by id only, so explicitly reconfigure the ones whose content changed
+        var previousItems: [MangaIdentifier: MangaInfo] = [:]
+        for item in dataSource.snapshot().itemIdentifiers {
+            previousItems[item.id] = item
+        }
+        let changedItems = snapshot.itemIdentifiers.filter { item in
+            guard let previous = previousItems[item.id] else { return false }
+            return !previous.hasSameDisplayContent(as: item)
+        }
+        if !changedItems.isEmpty {
+            snapshot.reconfigureItems(changedItems)
         }
 
         dataSource.apply(snapshot)
