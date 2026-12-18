@@ -110,16 +110,8 @@ struct DownloadedChapterInfo: Identifiable, Hashable {
     /// Extract chapter number from chapter ID string as a last resort
     private func extractChapterNumber(from chapterId: String) -> Float? {
         // Look for patterns like "chapter-1", "ch1", "1", etc.
-        let patterns = [
-            #"chapter[-_]?(\d+(?:\.\d+)?)"#,
-            #"ch[-_]?(\d+(?:\.\d+)?)"#,
-            #"^(\d+(?:\.\d+)?)$"#,
-            #"(\d+(?:\.\d+)?)$"#
-        ]
-
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
-               let match = regex.firstMatch(in: chapterId, range: NSRange(chapterId.startIndex..., in: chapterId)),
+        for regex in ChapterNumberRegexes.patterns {
+            if let match = regex.firstMatch(in: chapterId, range: NSRange(chapterId.startIndex..., in: chapterId)),
                let range = Range(match.range(at: 1), in: chapterId) {
                 let numberString = String(chapterId[range])
                 if let number = Float(numberString) {
@@ -166,4 +158,13 @@ struct DownloadedChapterInfo: Identifiable, Hashable {
             dateUploaded: downloadDate
         )
     }
+}
+
+private enum ChapterNumberRegexes {
+    static let patterns: [NSRegularExpression] = [
+        #"chapter[-_]?(\d+(?:\.\d+)?)"#,
+        #"ch[-_]?(\d+(?:\.\d+)?)"#,
+        #"^(\d+(?:\.\d+)?)$"#,
+        #"(\d+(?:\.\d+)?)$"#
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
 }

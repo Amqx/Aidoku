@@ -56,7 +56,7 @@ enum LocalFileNameParser {
 
 // MARK: - Regex Patterns
 extension LocalFileNameParser {
-    private static let mangaSeriesPatterns: [String] = [
+    private static let mangaSeriesPatterns: [NSRegularExpression] = compile([
         // Thai Volume: เล่ม n -> Volume n
         #"(?<Series>.+?)(เล่ม|เล่มที่)(\s)?(\.?)(\s|_)?(?<Volume>\d+(\-\d+)?(\.\d+)?)"#,
         // Russian Volume: Том n -> Volume n, Тома n -> Volume
@@ -145,9 +145,9 @@ extension LocalFileNameParser {
         #"^(?!Vol)(?<Series>.*)( |_|-)(ch?)\d+"#,
         // Japanese Volume: n巻 -> Volume n
         #"(?<Series>.+?)第(?<Volume>\d+(?:(\-)\d+)?)巻"#
-    ]
+    ])
 
-    private static let mangaVolumePatterns: [String] = [
+    private static let mangaVolumePatterns: [NSRegularExpression] = compile([
         // Thai Volume: เล่ม n -> Volume n
         #"(เล่ม|เล่มที่)(\s)?(\.?)(\s|_)?(?<Volume>\d+(\-\d+)?(\.\d+)?)"#,
         // Dance in the Vampire Bund v16-17, Dance in the Vampire Bund Tome 1
@@ -184,9 +184,9 @@ extension LocalFileNameParser {
         #"Том(а?)(\.?)(\s|_)?(?<Volume>\d+(?:(\-)\d+)?)"#,
         // Russian Volume: n Том -> Volume n
         #"(\s|_)?(?<Volume>\d+(?:(\-)\d+)?)(\s|_)Том(а?)"#
-    ]
+    ])
 
-    private static let mangaChapterPatterns: [String] = [
+    private static let mangaChapterPatterns: [NSRegularExpression] = compile([
         // Thai Chapter: บทที่ n -> Chapter n, ตอนที่ n -> Chapter n, เล่ม n -> Volume n, เล่มที่ n -> Volume n
         #"(?<Volume>((เล่ม|เล่มที่))?(\s|_)?\.?\d+)(\s|_)(บทที่|ตอนที่)\.?(\s|_)?(?<Chapter>\d+)"#,
         // Historys Strongest Disciple Kenichi_v11_c90-98.zip, ...c90.5-100.5
@@ -219,7 +219,7 @@ extension LocalFileNameParser {
         #"第?(?<Chapter>\d+(?:\.\d+|-\d+)?)話"#,
         // Russian Chapter: n Главa -> Chapter n
         #"(?!Том)(?<!Том\.)\s\d+(\s|_)?(?<Chapter>\d+(?:\.\d+|-\d+)?)(\s|_)(Глава|глава|Главы|Глава)"#
-    ]
+    ])
 
     // An additional check to avoid situations like "One Piece - Vol 4 ch 2 - vol 6 omakes"
     private static let duplicateVolumeRegex = regex(#"(?i)(vol\.?|volume|v)(\s|_)*\d+.*?(vol\.?|volume|v)(\s|_)*\d+"#)
@@ -238,20 +238,23 @@ extension LocalFileNameParser {
 // MARK: - Helpers
 extension LocalFileNameParser {
     // find the first match for any of the given patterns and return a named group value
-    private static func firstMatchGroup(_ patterns: [String], in text: String, groupName: String) -> (String?, hasPart: Bool) {
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-                let matches = regex.matches(in: text, range: text.range())
-                for match in matches {
-                    if let range = Range(match.range(withName: groupName), in: text), !range.isEmpty {
-                        let value = String(text[range])
-                        let hasPart = match.range(withName: "Part").location != NSNotFound
-                        return (value, hasPart)
-                    }
+    private static func firstMatchGroup(_ patterns: [NSRegularExpression], in text: String, groupName: String) -> (String?, hasPart: Bool) {
+        for regex in patterns {
+            let matches = regex.matches(in: text, range: text.range())
+            for match in matches {
+                if let range = Range(match.range(withName: groupName), in: text), !range.isEmpty {
+                    let value = String(text[range])
+                    let hasPart = match.range(withName: "Part").location != NSNotFound
+                    return (value, hasPart)
                 }
             }
         }
         return (nil, false)
+    }
+
+    // compile patterns once; invalid patterns are skipped
+    private static func compile(_ patterns: [String]) -> [NSRegularExpression] {
+        patterns.compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
     }
 
     // removes leading zeros and handles ranges
