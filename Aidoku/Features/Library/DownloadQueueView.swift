@@ -188,17 +188,27 @@ struct DownloadQueueView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .downloadsQueued)) { output in
                 guard let downloads = output.object as? [Download] else { return }
+                var grouped: [(sourceId: String, downloads: [Download])] = []
+                var groupIndices: [String: Int] = [:]
                 for download in downloads {
-                    let index = queue.firstIndex(where: { $0.sourceId == download.chapterIdentifier.sourceKey })
-                    var downloads = index != nil ? self.queue[index!].downloads : []
-                    downloads.append(download)
-                    withAnimation {
-                        if let index {
-                            queue[index].downloads = downloads
+                    let key = download.chapterIdentifier.sourceKey
+                    if let index = groupIndices[key] {
+                        grouped[index].downloads.append(download)
+                    } else {
+                        groupIndices[key] = grouped.count
+                        grouped.append((key, [download]))
+                    }
+                }
+                withAnimation {
+                    for group in grouped {
+                        if let index = queue.firstIndex(where: { $0.sourceId == group.sourceId }) {
+                            queue[index].downloads.append(contentsOf: group.downloads)
                         } else {
-                            queue.append((download.chapterIdentifier.sourceKey, downloads))
+                            queue.append(group)
                         }
                     }
+                }
+                for download in downloads {
                     subscribeToProgress(download: download)
                 }
             }

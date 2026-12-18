@@ -74,15 +74,22 @@ struct MangaUpdatesView: View {
         .onReceive(NotificationCenter.default.publisher(for: .mangaUpdatesViewed)) { notification in
             guard let objects = notification.object as? [MangaUpdateItem] else { return }
 
-            for section in 0..<entries.count {
-                for item in 0..<entries[section].items.count {
-                    guard let manga = entries[section].items[item].updates.first?.manga else { continue }
-                    if objects.contains(where: { $0.chapterId.mangaIdentifier == manga.identifier }) {
-                        for i in 0..<entries[section].items[item].updates.count {
-                            entries[section].items[item].updates[i].viewed = true
-                        }
+            let viewedIds = Set(objects.map { $0.chapterId.mangaIdentifier })
+            var newEntries = entries
+            var changed = false
+            for section in 0..<newEntries.count {
+                for item in 0..<newEntries[section].items.count {
+                    guard let manga = newEntries[section].items[item].updates.first?.manga else { continue }
+                    guard viewedIds.contains(manga.identifier) else { continue }
+                    for i in 0..<newEntries[section].items[item].updates.count
+                    where !newEntries[section].items[item].updates[i].viewed {
+                        newEntries[section].items[item].updates[i].viewed = true
+                        changed = true
                     }
                 }
+            }
+            if changed {
+                entries = newEntries
             }
         }
     }
