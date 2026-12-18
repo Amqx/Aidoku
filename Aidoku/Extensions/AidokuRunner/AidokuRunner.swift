@@ -338,6 +338,21 @@ extension AidokuRunner.Chapter {
         return components.isEmpty ? nil : components.joined(separator: " • ")
     }
 
+    private static let relativeDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.autoupdatingCurrent
+        formatter.dateStyle = .medium
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
+
+    private static let daysAgoFormatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .short
+        formatter.allowedUnits = .day
+        return formatter
+    }()
+
     private func makeRelativeDate(for date: Date) -> String {
         let endOfDay = Date.endOfDay()
         let isInFuture = date > endOfDay
@@ -356,17 +371,10 @@ extension AidokuRunner.Chapter {
 
         if days <= 1 {
             // today or yesterday
-            let formatter = DateFormatter()
-            formatter.locale = Locale.autoupdatingCurrent
-            formatter.dateStyle = .medium
-            formatter.doesRelativeDateFormatting = true
-            return formatter.string(from: date)
+            return Self.relativeDayFormatter.string(from: date)
         } else if days < 7 {
             // n days ago
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .short
-            formatter.allowedUnits = .day
-            guard let timePhrase = formatter.string(from: difference) else { return "" }
+            guard let timePhrase = Self.daysAgoFormatter.string(from: difference) else { return "" }
             return String(format: NSLocalizedString("%@_AGO"), timePhrase)
         } else {
             return DateFormatter.localizedString(from: date, dateStyle: .medium, timeStyle: .none)

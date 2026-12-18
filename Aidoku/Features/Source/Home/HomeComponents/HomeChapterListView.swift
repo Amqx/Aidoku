@@ -156,10 +156,15 @@ struct HomeChapterListView: View {
         loadedBookmarks = true
     }
 
-    private func relativeTimeString(for date: Date) -> String {
+    private static let relativeTimeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale.autoupdatingCurrent
         formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return formatter
+    }()
+
+    private func relativeTimeString(for date: Date) -> String {
+        Self.relativeTimeFormatter.localizedString(for: date, relativeTo: Date())
 
         // to do it manually (but not localized):
 //        let now = Date()

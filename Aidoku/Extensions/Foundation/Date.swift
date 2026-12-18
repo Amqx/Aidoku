@@ -34,6 +34,28 @@ extension Date {
 }
 
 extension Date {
+    private static let relativeDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.autoupdatingCurrent
+        formatter.dateStyle = .medium
+        formatter.doesRelativeDateFormatting = true
+        return formatter
+    }()
+
+    private static let daysAgoFormatter: DateComponentsFormatter = {
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .short
+        formatter.allowedUnits = .day
+        return formatter
+    }()
+
+    private static let shortDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.autoupdatingCurrent
+        formatter.dateStyle = .short
+        return formatter
+    }()
+
     static func makeRelativeDate(days: Int) -> String {
         let now = Date()
         let date = now.addingTimeInterval(-86400 * Double(days))
@@ -41,22 +63,12 @@ extension Date {
 
         // today or yesterday
         if days <= 1 {
-            let formatter = DateFormatter()
-            formatter.locale = Locale.autoupdatingCurrent
-            formatter.dateStyle = .medium
-            formatter.doesRelativeDateFormatting = true
-            return formatter.string(from: date)
+            return relativeDayFormatter.string(from: date)
         } else if days <= 7 { // n days ago
-            let formatter = DateComponentsFormatter()
-            formatter.unitsStyle = .short
-            formatter.allowedUnits = .day
-            guard let timePhrase = formatter.string(from: difference) else { return "" }
+            guard let timePhrase = daysAgoFormatter.string(from: difference) else { return "" }
             return String(format: NSLocalizedString("%@_AGO"), timePhrase)
         } else { // mm/dd/yy
-            let formatter = DateFormatter()
-            formatter.locale = Locale.autoupdatingCurrent
-            formatter.dateStyle = .short
-            return formatter.string(from: date)
+            return shortDateFormatter.string(from: date)
         }
     }
 }

@@ -417,12 +417,17 @@ private struct HistoryEntryCell: View, @MainActor Equatable {
         if let currentPage = entry.currentPage, let totalPages = entry.totalPages, currentPage > 0, currentPage < totalPages {
             components.append(String(format: NSLocalizedString("PAGE_X_OF_X"), currentPage, totalPages))
         }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        components.append(formatter.string(from: entry.date))
+        components.append(Self.timeFormatter.string(from: entry.date))
         return components.joined(separator: " - ")
     }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.autoupdatingCurrent
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter
+    }()
 
     static func == (lhs: HistoryEntryCell, rhs: HistoryEntryCell) -> Bool {
         lhs.entry == rhs.entry && lhs.manga == rhs.manga && lhs.chapter == rhs.chapter
