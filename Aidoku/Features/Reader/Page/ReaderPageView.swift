@@ -137,7 +137,7 @@ class ReaderPageView: UIView {
         } else if let urlString = page.imageURL, let url = URL(string: urlString) {
             return await setPageImage(url: url, context: page.context, sourceId: self.sourceId)
         } else if let base64 = page.base64 {
-            return await setPageImage(base64: base64, key: page.hashValue)
+            return await setPageImage(base64: base64, key: Self.base64CacheKey(for: page, base64: base64))
         } else if let text = page.text {
             setPageText(text: text)
             return true
@@ -292,7 +292,12 @@ class ReaderPageView: UIView {
         }
     }
 
-    func setPageImage(base64: String, key: Int) async -> Bool {
+    // page has no manga key available; chapter id is in page.key, and the base64 length acts as a cheap fingerprint
+    private static func base64CacheKey(for page: Page, base64: String) -> String {
+        "\(page.sourceId)|\(page.key)|\(base64.utf8.count)"
+    }
+
+    func setPageImage(base64: String, key: String) async -> Bool {
         // remove text view if it exists
         if let textView {
             textView.view.removeFromSuperview()
@@ -546,7 +551,8 @@ extension ReaderPageView {
         }
         if currentPage.base64 != nil {
             // For base64 images
-            let fullKey = "\(currentPage.hashValue)-\(settingsKey)"
+            let base64Key = Self.base64CacheKey(for: currentPage, base64: currentPage.base64 ?? "")
+            let fullKey = "\(base64Key)-\(settingsKey)"
             let request = ImageRequest(id: fullKey, data: { Data() })
             ImagePipeline.shared.cache.removeCachedImage(for: request)
         }

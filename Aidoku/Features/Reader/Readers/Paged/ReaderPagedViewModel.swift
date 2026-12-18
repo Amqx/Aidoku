@@ -76,31 +76,54 @@ class ReaderPagedViewModel {
                 return []
             }
 
-            var pages: [Page] = []
-            pages.reserveCapacity(sourcePages.count)
+            let total = sourcePages.count
+            var pages = [Page?](repeating: nil, count: total)
+            let temporaryPageStore = temporaryPageStore
+            let chapterKey = chapter.key
 
-            // iterate in reverse so pages with image data are dropped
-            while let sourcePage = sourcePages.popLast() {
-                var page = sourcePage.toOld(
-                    sourceId: sourceId,
-                    chapterId: chapter.key
-                )
-                if
-                    let temporaryPageStore,
-                    let image = page.image,
-                    let fileURL = await temporaryPageStore.store(
-                        image,
-                        chapterKey: chapter.key,
-                        pageIndex: sourcePages.count
+            // encode images concurrently (bounded), keeping page order by index
+            let maxConcurrent = 4
+            await withTaskGroup(of: (Int, Page).self) { group in
+                var running = 0
+                // iterate in reverse so pages with image data are dropped
+                while let sourcePage = sourcePages.popLast() {
+                    let index = sourcePages.count
+                    var page = sourcePage.toOld(
+                        sourceId: sourceId,
+                        chapterId: chapterKey
                     )
-                {
+                    guard let temporaryPageStore, let image = page.image else {
+                        pages[index] = page
+                        continue
+                    }
+                    if running >= maxConcurrent, let (doneIndex, donePage) = await group.next() {
+                        pages[doneIndex] = donePage
+                        running -= 1
+                    }
                     page.image = nil
-                    page.imageURL = fileURL.absoluteString
+                    let storedPage = page
+                    group.addTask {
+                        var page = storedPage
+                        if let fileURL = temporaryPageStore.store(
+                            image,
+                            chapterKey: chapterKey,
+                            pageIndex: index
+                        ) {
+                            page.imageURL = fileURL.absoluteString
+                        } else {
+                            // keep the in-memory image if it could not be stored
+                            page.image = image
+                        }
+                        return (index, page)
+                    }
+                    running += 1
                 }
-                pages.append(page)
+                for await (index, page) in group {
+                    pages[index] = page
+                }
             }
 
-            return pages.reversed()
+            return pages.compactMap { $0 }
         }
     }
 }
