@@ -9,6 +9,13 @@ import AidokuRunner
 import Foundation
 
 struct KavitaHelper: Sendable {
+
+    // shared session for mirror requests, so connections are reused across calls
+    private static let mirrorSession = URLSession(configuration: {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 5 // time out requests after 5s so we can try next mirror
+        return config
+    }())
     private static let fractionalFormatter = makeFormatter("yyyy-MM-dd'T'HH:mm:ss.SSSSSSS")
     private static let wholeFormatter = makeFormatter("yyyy-MM-dd'T'HH:mm:ss")
 
@@ -74,11 +81,7 @@ struct KavitaHelper: Sendable {
         allBaseUrls.append(contentsOf: mirrors.filter { $0 != lastWorkingMirror })
 
         let session = if !mirrors.isEmpty {
-            URLSession(configuration: {
-                let config = URLSessionConfiguration.default
-                config.timeoutIntervalForRequest = 5 // time out requests after 5s so we can try next mirror
-                return config
-            }())
+            Self.mirrorSession
         } else {
             URLSession.shared
         }

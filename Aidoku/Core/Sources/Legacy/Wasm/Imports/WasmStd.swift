@@ -12,6 +12,29 @@ class WasmStd: WasmImports {
 
     var globalStore: WasmGlobalStore
 
+    // Cached formatters keyed by format|locale|timeZone. Guarded by a lock since sources may run concurrently.
+    private static let dateFormatterLock = NSLock()
+    nonisolated(unsafe) private static var dateFormatters: [String: DateFormatter] = [:]
+
+    private static func dateFormatter(format: String, locale: String?, timeZone: String?) -> DateFormatter {
+        let key = "\(format)|\(locale ?? "")|\(timeZone ?? "")"
+        dateFormatterLock.lock()
+        defer { dateFormatterLock.unlock() }
+        if let formatter = dateFormatters[key] {
+            return formatter
+        }
+        let formatter = DateFormatter()
+        if let locale {
+            formatter.locale = Locale(identifier: locale)
+        }
+        if let timeZone {
+            formatter.timeZone = TimeZone(identifier: timeZone)
+        }
+        formatter.dateFormat = format
+        dateFormatters[key] = formatter
+        return formatter
+    }
+
     enum ObjectType: Int {
         case null = 0
         case int = 1
@@ -265,14 +288,11 @@ extension WasmStd {
                 let localeString = localeLen > 0 ? self.globalStore.readString(offset: locale, length: localeLen) : nil
                 let timeZoneString = timeZoneLen > 0 ? self.globalStore.readString(offset: timeZone, length: timeZoneLen) : nil
 
-                let formatter = DateFormatter()
-                if let localeString = localeString {
-                    formatter.locale = Locale(identifier: localeString)
-                }
-                if let timeZoneString = timeZoneString {
-                    formatter.timeZone = TimeZone(identifier: timeZoneString)
-                }
-                formatter.dateFormat = formatString
+                let formatter = Self.dateFormatter(
+                    format: formatString,
+                    locale: localeString,
+                    timeZone: timeZoneString
+                )
                 if let date = formatter.date(from: string) {
                     return Float64(date.timeIntervalSince1970)
                 }

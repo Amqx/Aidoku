@@ -106,6 +106,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
+        Reachability.start()
         UserDefaults.standard.register(
             defaults: [
                 "Library.compactListView": false,

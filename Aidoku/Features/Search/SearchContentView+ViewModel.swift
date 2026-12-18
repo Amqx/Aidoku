@@ -62,7 +62,7 @@ extension SearchContentView.ViewModel {
         isLoading = true
         searchTask = Task {
             if delay {
-                try? await Task.sleep(nanoseconds: 3_000_000_000) // wait 1s
+                try? await Task.sleep(nanoseconds: 1_000_000_000) // wait 1s
             }
             guard !Task.isCancelled else { return }
             searchQuery = query

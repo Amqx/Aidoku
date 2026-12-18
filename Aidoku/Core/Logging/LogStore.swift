@@ -8,6 +8,10 @@
 import Foundation
 
 actor LogStore {
+    // keep roughly the most recent entries; trimmed in batches so appends stay cheap
+    private static let maxEntries = 5000
+    private static let trimSlack = 500
+
     var entries: [LogEntry] = []
     private var continuations: [UUID: AsyncStream<LogEntry>.Continuation] = [:]
     private var streamUrl: URL?
@@ -15,6 +19,9 @@ actor LogStore {
     func addEntry(level: LogType, message: String) {
         let entry = LogEntry(date: Date(), type: level, message: message)
         entries.append(entry)
+        if entries.count > Self.maxEntries + Self.trimSlack {
+            entries.removeFirst(entries.count - Self.maxEntries)
+        }
         if let streamUrl {
             Task {
                 var request = URLRequest(url: streamUrl)

@@ -40,6 +40,13 @@ private enum KomgaDateFormatters {
 }
 
 struct KomgaHelper: Sendable {
+
+    // shared session for mirror requests, so connections are reused across calls
+    private static let mirrorSession = URLSession(configuration: {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 5 // time out requests after 5s so we can try next mirror
+        return config
+    }())
     let sourceKey: String
 
     func getAuthorizationHeader() -> String? {
@@ -101,11 +108,7 @@ struct KomgaHelper: Sendable {
         allBaseUrls.append(contentsOf: mirrors.filter { $0 != lastWorkingMirror })
 
         let session = if !mirrors.isEmpty {
-            URLSession(configuration: {
-                let config = URLSessionConfiguration.default
-                config.timeoutIntervalForRequest = 5 // time out requests after 5s so we can try next mirror
-                return config
-            }())
+            Self.mirrorSession
         } else {
             URLSession.shared
         }
