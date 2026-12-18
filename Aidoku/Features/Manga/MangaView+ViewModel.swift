@@ -449,9 +449,10 @@ extension MangaView.ViewModel {
     }
 
     func fetchDownloadedChapters() async {
+        let knownDirectoryNames = Set((manga.chapters ?? chapters).map { $0.key.directoryName })
         let downloadedChapters = await DownloadManager.shared.getDownloadedChapters(for: manga.identifier)
             .filter { chapter in
-                !(manga.chapters ?? chapters).contains(where: { $0.key.directoryName == chapter.chapterId.directoryName })
+                !knownDirectoryNames.contains(chapter.chapterId.directoryName)
             }
             .map { $0.toChapter() }
             .sorted { (lhs: AidokuRunner.Chapter, rhs: AidokuRunner.Chapter) in
