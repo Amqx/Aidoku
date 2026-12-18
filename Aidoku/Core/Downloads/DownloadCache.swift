@@ -87,6 +87,15 @@ class DownloadCache {
 }
 
 extension DownloadCache {
+    // returns the subset of identifiers that have a download directory
+    func downloadedIdentifiers(among identifiers: [ChapterIdentifier]) -> Set<ChapterIdentifier> {
+        var result = Set<ChapterIdentifier>()
+        for identifier in identifiers where isChapterDownloaded(identifier: identifier) {
+            result.insert(identifier)
+        }
+        return result
+    }
+
     // check if a chapter has a download directory
     func isChapterDownloaded(identifier: ChapterIdentifier) -> Bool {
         if !loaded { load() }

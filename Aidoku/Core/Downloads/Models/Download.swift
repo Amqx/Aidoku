@@ -39,7 +39,10 @@ struct Download: Equatable, Sendable, Codable {
         chapter: AidokuRunner.Chapter,
         status: DownloadStatus = .queued
     ) -> Download {
-        Download(
+        // don't embed the series' whole chapter list in every queued download
+        var manga = manga
+        manga.chapters = nil
+        return Download(
             chapterIdentifier: .init(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key),
             status: status,
             manga: manga,

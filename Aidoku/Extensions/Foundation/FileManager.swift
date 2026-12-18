@@ -21,12 +21,12 @@ extension URL {
     }
 
     var contents: [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        (try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []
     }
 
     /// Directory contents with hidden entries included.
     var contentsIncludingHidden: [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: nil)) ?? []
+        (try? FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
     }
 
     var isDirectory: Bool {
@@ -120,6 +120,7 @@ extension FileManager {
 
 extension String {
     var directoryName: String {
-        self.components(separatedBy: URL.invalidDirectoryCharacters).joined()
+        guard rangeOfCharacter(from: URL.invalidDirectoryCharacters) != nil else { return self }
+        return components(separatedBy: URL.invalidDirectoryCharacters).joined()
     }
 }

@@ -8,6 +8,7 @@
 import AidokuRunner
 @preconcurrency import BackgroundTasks
 import Foundation
+import UIKit
 
 // stores queued and active downloads
 // creates a downloadtask for every source
@@ -26,12 +27,24 @@ actor DownloadQueue {
     private var completedDownloads: Int = 0
     private var bgTask: ProgressReporting?
     private var sendCancelNotification = true
+    private var saveTask: Task<Void, Never>?
+    private var didLoadState = false
+    private var needsSaveAfterLoad = false
+    private var emptyQueueWaiters: [CheckedContinuation<Void, Never>] = []
 
     private static let taskIdentifier = (Bundle.main.bundleIdentifier ?? "") + ".download"
 
     init(cache: DownloadCache, onCompletion: (() -> Void)? = nil) {
         self.cache = cache
         self.onCompletion = onCompletion
+        // make sure a pending debounced save isn't lost when the app is suspended
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { await self?.flushPendingQueueState() }
+        }
     }
 
     func setOnCompletion(_ onCompletion: (() -> Void)?) {
@@ -118,13 +131,18 @@ actor DownloadQueue {
     @discardableResult
     func add(chapters: [AidokuRunner.Chapter], manga: AidokuRunner.Manga, autoStart: Bool = true) async -> [Download] {
         var downloads: [Download] = []
+        let alreadyDownloaded = await cache.downloadedIdentifiers(
+            among: chapters.map {
+                ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: $0.key)
+            }
+        )
         for chapter in chapters {
             let identifier = ChapterIdentifier(
                 sourceKey: manga.sourceKey,
                 mangaKey: manga.key,
                 chapterKey: chapter.key
             )
-            guard !(await cache.isChapterDownloaded(identifier: identifier)) else {
+            guard !alreadyDownloaded.contains(identifier) else {
                 continue
             }
 
@@ -179,6 +197,7 @@ actor DownloadQueue {
         }
         NotificationCenter.default.post(name: .downloadsCancelled, object: chapters)
         saveQueueState()
+        resumeEmptyQueueWaiters()
     }
 
     func cancelDownloads(for manga: MangaIdentifier) async {
@@ -205,6 +224,7 @@ actor DownloadQueue {
         queue = [:]
         NotificationCenter.default.post(name: .downloadsCancelled, object: nil)
         saveQueueState()
+        resumeEmptyQueueWaiters()
     }
 
     // register callback for download progress change
@@ -216,20 +236,85 @@ actor DownloadQueue {
         progressBlocks.removeValue(forKey: chapter)
     }
 
+    /// Schedules a save of the queue state, coalescing rapid changes into a single write.
     func saveQueueState() {
+        // never write before the persisted state has been loaded, or we'd overwrite it
+        guard didLoadState else {
+            needsSaveAfterLoad = true
+            return
+        }
+        guard saveTask == nil else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            await self?.flushQueueState()
+        }
+    }
+
+    /// Immediately writes the current queue state, cancelling any pending debounced save.
+    func flushQueueState() {
+        guard didLoadState else { return }
+        saveTask?.cancel()
+        saveTask = nil
         let queueData = try? JSONEncoder().encode(queue)
         UserDefaults.standard.set(queueData, forKey: "Data.downloadQueueState")
     }
 
+    /// Writes the queue state only if a debounced save is pending.
+    private func flushPendingQueueState() {
+        guard saveTask != nil else { return }
+        flushQueueState()
+    }
+
+    private func waitUntilQueueEmpty() async {
+        guard !queue.isEmpty else { return }
+        await withCheckedContinuation { continuation in
+            emptyQueueWaiters.append(continuation)
+        }
+    }
+
+    private func resumeEmptyQueueWaiters() {
+        guard queue.isEmpty, !emptyQueueWaiters.isEmpty else { return }
+        let waiters = emptyQueueWaiters
+        emptyQueueWaiters = []
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
+    /// Resumes waiters regardless of queue state (used when the background task expires).
+    private func releaseEmptyQueueWaiters() {
+        let waiters = emptyQueueWaiters
+        emptyQueueWaiters = []
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
     func loadQueueState() async {
-        guard
+        guard !didLoadState else { return }
+        var merged = false
+        if
             let queueData = UserDefaults.standard.data(forKey: "Data.downloadQueueState"),
             let queueState = try? JSONDecoder().decode([String: [Download]].self, from: queueData)
-        else {
-            return
+        {
+            // merge with any downloads added before the saved state was loaded
+            let existing = queue
+            for (sourceKey, downloads) in queueState {
+                let known = Set((existing[sourceKey] ?? []).map { $0.chapterIdentifier })
+                for download in downloads where !known.contains(download.chapterIdentifier) {
+                    queue[sourceKey, default: []].append(download)
+                    // a task may already be running for this source
+                    await tasks[sourceKey]?.add(download: download)
+                }
+            }
+            merged = true
         }
-        queue = queueState
-        if !queue.isEmpty {
+        didLoadState = true
+        if merged || needsSaveAfterLoad {
+            needsSaveAfterLoad = false
+            saveQueueState()
+        }
+        if merged && !queue.isEmpty {
             await start()
         }
     }
@@ -263,28 +348,30 @@ extension DownloadQueue {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: Self.taskIdentifier, using: nil) { @Sendable [weak self] task in
             guard let self, let task = task as? BGContinuedProcessingTask else { return }
 
+            let completion = BackgroundTaskCompletion(task: task)
+
             task.expirationHandler = {
+                completion.complete(success: false)
                 Task {
                     await DownloadManager.shared.pauseDownloads()
                     await self.setBackgroundTask(nil)
+                    // wake the waiting task so it doesn't hang forever
+                    await self.releaseEmptyQueueWaiters()
                 }
-                task.setTaskCompleted(success: false)
             }
 
             Task { @Sendable in
                 await self.setBackgroundTask(task)
                 await self.initAndResumeTasks()
 
-                // wait until downloads complete
-                while true {
-                    if await self.queue.isEmpty {
-                        break
-                    }
-                }
+                // wait until downloads complete (or the task expires)
+                await self.waitUntilQueueEmpty()
 
+                // if the task expired, the expiration handler already cleaned up
+                guard !completion.isCompleted else { return }
                 await self.setBackgroundTask(nil)
 
-                task.setTaskCompleted(success: true)
+                completion.complete(success: true)
             }
         }
     }
@@ -303,6 +390,7 @@ extension DownloadQueue: DownloadTaskDelegate {
         tasks.removeValue(forKey: task.id)
         queue.removeValue(forKey: task.id)
         saveQueueState()
+        resumeEmptyQueueWaiters()
     }
 
     func downloadFinished(download: Download) async {
@@ -328,6 +416,7 @@ extension DownloadQueue: DownloadTaskDelegate {
             queue[download.chapterIdentifier.sourceKey] = sourceDownloads
         }
         saveQueueState()
+        resumeEmptyQueueWaiters()
         progressBlocks.removeValue(forKey: download.chapterIdentifier)
         if sendCancelNotification {
             NotificationCenter.default.post(name: .downloadCancelled, object: download)
@@ -356,3 +445,33 @@ extension DownloadQueue: DownloadTaskDelegate {
         NotificationCenter.default.post(name: .downloadProgressed, object: download)
     }
 }
+
+#if !targetEnvironment(simulator)
+// ensures a background task is marked completed exactly once
+@available(iOS 26.0, *)
+private final class BackgroundTaskCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private let task: BGContinuedProcessingTask
+    private var completed = false
+
+    init(task: BGContinuedProcessingTask) {
+        self.task = task
+    }
+
+    var isCompleted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return completed
+    }
+
+    func complete(success: Bool) {
+        lock.lock()
+        let shouldComplete = !completed
+        completed = true
+        lock.unlock()
+        if shouldComplete {
+            task.setTaskCompleted(success: success)
+        }
+    }
+}
+#endif

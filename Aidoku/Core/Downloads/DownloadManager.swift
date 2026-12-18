@@ -116,6 +116,11 @@ actor DownloadManager {
     }
 
     @MainActor
+    private func downloadedIdentifiers(among identifiers: [ChapterIdentifier]) -> Set<ChapterIdentifier> {
+        cache.downloadedIdentifiers(among: identifiers)
+    }
+
+    @MainActor
     func isChapterDownloaded(chapter: ChapterIdentifier) -> Bool {
         cache.isChapterDownloaded(identifier: chapter)
     }
@@ -187,15 +192,16 @@ extension DownloadManager {
     func downloadAll(manga: AidokuRunner.Manga) async {
         let allChapters = await chapters(for: manga)
 
-        var chaptersToDownload: [AidokuRunner.Chapter] = []
-
-        for chapter in allChapters {
-            guard !chapter.locked else { continue }
-            let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
-            let downloaded = await isChapterDownloaded(chapter: identifier)
-            if !downloaded {
-                chaptersToDownload.append(chapter)
+        let candidates = allChapters.filter { !$0.locked }
+        let downloaded = await downloadedIdentifiers(
+            among: candidates.map {
+                ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: $0.key)
             }
+        )
+        let chaptersToDownload = candidates.filter {
+            !downloaded.contains(
+                ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: $0.key)
+            )
         }
 
         await download(manga: manga, chapters: chaptersToDownload.reversed())
@@ -210,19 +216,21 @@ extension DownloadManager {
         let queuedDownloads = await queue.queue[manga.sourceKey] ?? []
         let queuedChapters = Set(queuedDownloads.map(\.chapterIdentifier))
 
-        var chaptersToDownload: [AidokuRunner.Chapter] = []
-
+        var candidates: [(chapter: AidokuRunner.Chapter, identifier: ChapterIdentifier)] = []
         for chapter in allChapters.reversed() {
             guard !chapter.locked else { continue }
             let isUnread = readingHistory[chapter.key] == nil || readingHistory[chapter.key]?.page != -1
             guard isUnread else { continue }
             let identifier = ChapterIdentifier(sourceKey: manga.sourceKey, mangaKey: manga.key, chapterKey: chapter.key)
             guard !queuedChapters.contains(identifier) else { continue }
-            let downloaded = await isChapterDownloaded(chapter: identifier)
-            if !downloaded {
-                chaptersToDownload.append(chapter)
-                if let limit, chaptersToDownload.count >= limit { break }
-            }
+            candidates.append((chapter, identifier))
+        }
+
+        let downloaded = await downloadedIdentifiers(among: candidates.map(\.identifier))
+        var chaptersToDownload: [AidokuRunner.Chapter] = []
+        for candidate in candidates where !downloaded.contains(candidate.identifier) {
+            chaptersToDownload.append(candidate.chapter)
+            if let limit, chaptersToDownload.count >= limit { break }
         }
 
         await download(manga: manga, chapters: chaptersToDownload)
@@ -578,8 +586,8 @@ extension DownloadManager {
         // check for ComicInfo.xml in any subdirectory
         for subdirectory in directory.contents where subdirectory.isDirectory || subdirectory.pathExtension == "cbz" {
             do {
-                if directory.pathExtension == "cbz" {
-                    if let comicInfo = ComicInfo.load(from: directory) {
+                if subdirectory.pathExtension == "cbz" {
+                    if let comicInfo = ComicInfo.load(from: subdirectory) {
                         return comicInfo
                     }
                 } else {
