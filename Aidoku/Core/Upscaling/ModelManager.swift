@@ -85,6 +85,8 @@ actor ModelManager {
         }
 
         imageModelCache[fileName] = nil
+        // the model was replaced, so any previously compiled copy is stale
+        try? FileManager.default.removeItem(at: compiledModelURL(forModelFile: fileName))
 
         let metadataURL = try metadataURL(forModelFile: fileName)
         try metadataData.write(to: metadataURL, options: .atomic)
@@ -97,6 +99,8 @@ actor ModelManager {
 
         // remove model file
         try? FileManager.default.removeItem(at: fileURL)
+        // remove compiled model
+        try? FileManager.default.removeItem(at: compiledModelURL(forModelFile: fileName))
         // remove metadata file
         if let metadataURL = try? metadataURL(forModelFile: fileName) {
             try? FileManager.default.removeItem(at: metadataURL)
@@ -246,6 +250,36 @@ extension ModelManager {
         try modelsDirectory().appendingPathComponent(fileName + ".json")
     }
 
+    // get the url of the persisted compiled copy of a model (not listed as an installed model)
+    private func compiledModelURL(forModelFile fileName: String) -> URL {
+        let modelsDir = FileManager.default.documentDirectory.appendingPathComponent("Models")
+        return modelsDir.appendingPathComponent(fileName + ".mlmodelc")
+    }
+
+    // compile a model, reusing the on-disk compiled copy while it is newer than the source
+    private func compiledModel(at fileURL: URL, fileName: String) throws -> URL {
+        let fm = FileManager.default
+        let compiledURL = compiledModelURL(forModelFile: fileName)
+
+        if
+            let sourceDate = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+            let compiledDate = try? compiledURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+            compiledDate > sourceDate
+        {
+            return compiledURL
+        }
+
+        let tempCompiledURL = try MLModel.compileModel(at: fileURL)
+        try? fm.removeItem(at: compiledURL)
+        do {
+            try fm.moveItem(at: tempCompiledURL, to: compiledURL)
+            return compiledURL
+        } catch {
+            // couldn't persist, use the temporary compiled model
+            return tempCompiledURL
+        }
+    }
+
     // load a usable instance of an image model from the disk
     private func loadModel(info: ModelInfo) throws -> ImageProcessingModel? {
         let modelsDir = try modelsDirectory()
@@ -272,8 +306,16 @@ extension ModelManager {
         guard let modelType = info.type else { return nil }
 
         // load coreml model
-        let compiledUrl = try MLModel.compileModel(at: fileURL)
-        let mlModel = try MLModel(contentsOf: compiledUrl)
+        let compiledUrl = try compiledModel(at: fileURL, fileName: fileName)
+        let mlModel: MLModel
+        do {
+            mlModel = try MLModel(contentsOf: compiledUrl)
+        } catch {
+            // the persisted compiled copy may be corrupt; delete it and recompile once from the source
+            try? FileManager.default.removeItem(at: compiledModelURL(forModelFile: fileName))
+            let recompiledUrl = try compiledModel(at: fileURL, fileName: fileName)
+            mlModel = try MLModel(contentsOf: recompiledUrl)
+        }
         let model: ImageProcessingModel?
 
         let config = info.config?.compactMapValues { $0.toRaw() } ?? [:]

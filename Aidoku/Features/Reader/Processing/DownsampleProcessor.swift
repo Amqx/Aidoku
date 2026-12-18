@@ -43,31 +43,23 @@ struct DownsampleProcessor: ImageProcessing {
             height: CGFloat(round(image.size.height * scale))
         )
 
-        var data = image.pngData()
-        if data == nil {
-            data = image.jpegData(compressionQuality: 1)
-            if data == nil {
-                return nil
+        // redraw directly at the target pixel size (finalSize points * scaleFactor)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scaleFactor
+        format.preferredRange = .standard
+        if let alphaInfo = image.cgImage?.alphaInfo {
+            switch alphaInfo {
+                case .none, .noneSkipFirst, .noneSkipLast: format.opaque = true
+                default: format.opaque = false
             }
+        } else {
+            format.opaque = false
         }
 
-        let imageSourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let imageSource = CGImageSourceCreateWithData(data! as CFData, imageSourceOptions) else {
-            return nil
+        let renderer = UIGraphicsImageRenderer(size: finalSize, format: format)
+        return renderer.image { context in
+            context.cgContext.interpolationQuality = .high
+            image.draw(in: CGRect(origin: .zero, size: finalSize))
         }
-
-        let maxDimension = round(max(finalSize.width, finalSize.height) * scaleFactor)
-        let options = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxDimension
-        ] as [CFString: Any] as CFDictionary
-
-        guard let output = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options) else {
-            return nil
-        }
-
-        return PlatformImage(cgImage: output, scale: scaleFactor, orientation: image.imageOrientation)
     }
 }
