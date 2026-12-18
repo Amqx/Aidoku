@@ -8,6 +8,37 @@
 import AidokuRunner
 import Foundation
 
+// formatters are expensive to create, so share one per format (DateFormatter is thread-safe)
+private enum KomgaDateFormatters {
+    static let encoder: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        return formatter
+    }()
+
+    static let decoderDateTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.timeZone = if #available(iOS 16.0, macOS 13.0, *) {
+            .gmt
+        } else {
+            .init(secondsFromGMT: 0)
+        }
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        return formatter
+    }()
+
+    static let decoderDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.timeZone = if #available(iOS 16.0, macOS 13.0, *) {
+            .gmt
+        } else {
+            .init(secondsFromGMT: 0)
+        }
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+}
+
 struct KomgaHelper: Sendable {
     let sourceKey: String
 
@@ -91,9 +122,7 @@ struct KomgaHelper: Sendable {
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .custom({ date, encoder in
                     var container = encoder.singleValueContainer()
-                    let formatter = DateFormatter()
-                    formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-                    try container.encode(formatter.string(from: date))
+                    try container.encode(KomgaDateFormatters.encoder.string(from: date))
                 })
                 request.httpBody = try? encoder.encode(body)
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -108,18 +137,8 @@ struct KomgaHelper: Sendable {
             decoder.dateDecodingStrategy = .custom({ decoder in
                 let container = try decoder.singleValueContainer()
                 let string = try container.decode(String.self)
-                let formatter = DateFormatter()
-                formatter.timeZone = if #available(iOS 16.0, macOS 13.0, *) {
-                    .gmt
-                } else {
-                    .init(secondsFromGMT: 0)
-                }
-                formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-                var date = formatter.date(from: string)
-                if date == nil {
-                    formatter.dateFormat = "yyyy-MM-dd"
-                    date = formatter.date(from: string)
-                }
+                let date = KomgaDateFormatters.decoderDateTime.date(from: string)
+                    ?? KomgaDateFormatters.decoderDate.date(from: string)
                 return date ?? .distantPast
             })
             if let result = try? decoder.decode(T.self, from: data) as T? {
