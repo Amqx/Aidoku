@@ -22,3 +22,6 @@ OTHER_SWIFT_FLAGS = $(inherited) -DCANONICAL_BUILD
 CODE_SIGNING_ALLOWED = NO
 CODE_SIGNING_REQUIRED = NO
 CODE_SIGN_IDENTITY = 
+
+// CFSolve has no slice for Intel simulators
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
