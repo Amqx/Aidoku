@@ -1,5 +1,5 @@
 {
-  "originHash" : "fbee1fcd32ad03a92ffe9109e2bd94b400fad95c547fb7d3b5ec7a14031d23a7",
+  "originHash" : "b152d143800b8a628f9635ebbb90a30a590e22b1a0f6c6c67a581ac967eedfc7",
   "pins" : [
     {
       "identity" : "aidokurunner",
@@ -8,6 +8,15 @@
       "state" : {
         "branch" : "main",
         "revision" : "2ed3f0d395be0c3ee9ebe238e2ffcead0094613f"
+      }
+    },
+    {
+      "identity" : "cfsolver",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Amqx/cfsolver",
+      "state" : {
+        "revision" : "896df3752f244f3b8b2a143fee3bf618f3d973a1",
+        "version" : "0.1.0"
       }
     },
     {
