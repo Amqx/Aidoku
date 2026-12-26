@@ -358,6 +358,8 @@ extension SettingsView {
             TapZonesSelectView()
         } else if key == "Reader.upscalingModels" {
             UpscaleModelListView()
+        } else if key == "Advanced.challengeProfiles" {
+            ChallengeProfilesView()
         } else if key == "Tracking" {
             SettingsTrackingView()
         } else if key == "About" {

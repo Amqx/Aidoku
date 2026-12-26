@@ -139,6 +139,11 @@ extension WasmNet {
             )
         }
 
+        // a clearance from the native solver only works with the user agent it was issued to
+        if let solverUserAgent = SolverClearanceStore.shared.userAgent(for: url) {
+            request.setValue(solverUserAgent, forHTTPHeaderField: "User-Agent")
+        }
+
         // add stored cookies
         if let cookies = HTTPCookie.requestHeaderFields(with: HTTPCookieStorage.shared.allCookies(for: url) ?? [])["Cookie"] {
             var cookieString = cookies
@@ -168,7 +173,7 @@ extension WasmNet {
                 if CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
                     Task {
                         do {
-                            let (data, response) = try await CloudflareHandler.shared.handle(request: request)
+                            let (data, response) = try await CloudflareHandler.shared.handle(request: urlRequest)
                             self.storedResponse = .init(data: data, response: response)
                         } catch {
                             self.storedResponse = .init(error: error)

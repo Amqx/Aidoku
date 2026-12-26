@@ -29,7 +29,7 @@ extension InterpreterConfiguration {
                         // check if cloudflare blocked the request
                         if CloudflareHandler.shared.shouldHandle(response: httpResponse, data: data) {
                             do {
-                                return try await CloudflareHandler.shared.handle(request: request)
+                                return try await CloudflareHandler.shared.handle(request: originalRequest)
                             } catch let error as CloudflareHandler.HandleError {
                                 LogManager.logger.error("Failed to handle CloudFlare: \(error)")
                                 return (data, response)
@@ -102,6 +102,10 @@ extension AidokuRunner.Source {
                 await UserAgentProvider.shared.getUserAgent(),
                 forHTTPHeaderField: "User-Agent"
             )
+        }
+        // a clearance from the native solver only works with the user agent it was issued to
+        if let solverUserAgent = SolverClearanceStore.shared.userAgent(for: url) {
+            request.setValue(solverUserAgent, forHTTPHeaderField: "User-Agent")
         }
         let cookies = HTTPCookie.requestHeaderFields(with: HTTPCookieStorage.shared.allCookies(for: url) ?? [])
         for (key, value) in cookies {

@@ -110,7 +110,12 @@ actor SourceActor {
         request.URL = url
 
         // add cloudflare headers
-        request.headers["User-Agent"] = await UserAgentProvider.shared.getUserAgent()
+        let solverUserAgent = URL(string: url).flatMap { SolverClearanceStore.shared.userAgent(for: $0) }
+        request.headers["User-Agent"] = if let solverUserAgent {
+            solverUserAgent
+        } else {
+            await UserAgentProvider.shared.getUserAgent()
+        }
         if let url = URL(string: url),
            let cookies = HTTPCookie.requestHeaderFields(with: HTTPCookieStorage.shared.allCookies(for: url) ?? [])["Cookie"] {
             request.headers["Cookie"] = cookies

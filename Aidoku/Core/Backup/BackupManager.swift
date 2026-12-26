@@ -24,6 +24,7 @@ actor BackupManager {
     private static let excludedSettings: Set<String> = Set([
         AppSettings.browse.sourceLists.key, // stored separately
         AppSettings.general.icloudSync.key,
+        AppSettings.browse.challengeProfile.key, // profiles are never exported
         // google drive upload state is meaningless without the tokens, which are never exported
         BackupManager.pendingUploadsKey
     ] + GoogleDriveClient.excludedSettingsKeys)

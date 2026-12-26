@@ -88,22 +88,33 @@ actor CloudflareHandler: NSObject {
         return false
     }
 
+    /// Gets past the challenge that blocked `request` and sends it again.
+    ///
+    /// `request` is the source's own request, without the stored cookies and user agent added.
     func handle(request: URLRequest) async throws -> (Data, URLResponse) {
-        // handle challenges one at a time, waiting for a solution for the request url host
-        try await awaitChallenge(for: request)
-
-        // retry request
-        let newRequest = if let url = request.url {
-            await AidokuRunner.Source.modify(url: url, request: request)
-        } else {
-            request
+        if let result = await ChallengeSolver.shared.solve(request: request, send: retry) {
+            return result
         }
-        let (data, response) = try await URLSession.shared.data(for: newRequest)
-        if
-            let response = response as? HTTPURLResponse,
-            shouldHandle(response: response, data: data)
-        {
+
+        // handle challenges one at a time, waiting for a solution for the request url host
+        try await awaitChallenge(for: await modified(request))
+
+        guard let result = try await retry(request) else {
             throw HandleError.solveFailed
+        }
+        return result
+    }
+
+    private func modified(_ request: URLRequest) async -> URLRequest {
+        guard let url = request.url else { return request }
+        return await AidokuRunner.Source.modify(url: url, request: request)
+    }
+
+    /// Sends `request` with the current cookies. Returns nil if it is still challenged.
+    private func retry(_ request: URLRequest) async throws -> (Data, URLResponse)? {
+        let (data, response) = try await URLSession.shared.data(for: await modified(request))
+        if let response = response as? HTTPURLResponse, shouldHandle(response: response, data: data) {
+            return nil
         }
         return (data, response)
     }

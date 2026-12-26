@@ -700,6 +700,11 @@ extension Settings {
             title: NSLocalizedString("ADVANCED"),
             value: .group(.init(items: [
                 .init(
+                    key: "Advanced.challengeProfiles",
+                    title: NSLocalizedString("CHALLENGE_PROFILES"),
+                    value: .page(.init(items: [], inlineTitle: true))
+                ),
+                .init(
                     key: "Advanced.clearTrackedManga",
                     title: NSLocalizedString("CLEAR_TRACKED_MANGA"),
                     value: .button(.init())

@@ -654,6 +654,12 @@
 "EXPORT_SESSION_LOGS" = "Export Session Logs";
 "ADVANCED" = "Advanced";
 "RESET_TEXT" = "This action is irreversible. All data, settings, and caches will be cleared and reset.";
+"CHALLENGE_PROFILES" = "Cloudflare Solver";
+"CHALLENGE_PROFILES_TEXT" = "Solve Cloudflare challenges without a web view, using a browser profile you import. The web view is used if the solver fails or no profile is selected.";
+"CHALLENGE_PROFILE_IMPORT_FAIL" = "Couldn't Import Profile";
+"CHALLENGE_PROFILE_NOT_FOUND" = "The archive doesn't contain a browser profile and its answer files.";
+"CHALLENGE_PROFILE_UNUSABLE" = "This profile doesn't work with this version of the solver.";
+"IMPORT_PROFILE" = "Import Profile";
 "CLEAR_NETWORK_CACHE" = "Clear Network Cache";
 "CLEAR_NETWORK_CACHE_TEXT" = "This action is irreversible. Cached network requests and images will be cleared.";
 "CLEAR_READ_HISTORY" = "Clear Read History";

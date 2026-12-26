@@ -16,7 +16,8 @@ struct BrowseSettings: Sendable {
             updateCount,
             pinnedList,
             disabledSources,
-            sourceLists
+            sourceLists,
+            challengeProfile
         ]
     }
 
@@ -26,4 +27,6 @@ struct BrowseSettings: Sendable {
     let pinnedList = SettingsKey<[String]>("Browse.pinnedList", default: [])
     let disabledSources = SettingsKey<Set<String>>("Browse.disabledSources", default: [])
     let sourceLists = SettingsKey<Set<URL>>("Browse.sourceLists", default: [])
+    /// The browser profile for solving Cloudflare challenges natively. Empty uses only the web view.
+    let challengeProfile = SettingsKey<String>("Browse.challengeProfile", default: "")
 }
