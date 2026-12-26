@@ -257,7 +257,7 @@
 				FBBCB31B2E08D6AF00ED5CAB /* XCRemoteSwiftPackageReference "Gifu" */,
 				FBAED40A2E3A762800B81E74 /* XCRemoteSwiftPackageReference "swiftui-introspect" */,
 				FB2C83972E43F074003CA85F /* XCRemoteSwiftPackageReference "SwiftSoup" */,
-				C5F0A0012F40000000CF501E /* XCLocalSwiftPackageReference "Packages/CFSolve" */,
+				C5F0A0012F40000000CF501E /* XCRemoteSwiftPackageReference "cfsolver" */,
 			);
 			productRefGroup = FB1B4836277CE1920056D02C /* Products */;
 			projectDirPath = "";
@@ -679,14 +679,15 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		C5F0A0012F40000000CF501E /* XCLocalSwiftPackageReference "Packages/CFSolve" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Packages/CFSolve;
-		};
-/* End XCLocalSwiftPackageReference section */
-
 /* Begin XCRemoteSwiftPackageReference section */
+		C5F0A0012F40000000CF501E /* XCRemoteSwiftPackageReference "cfsolver" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Amqx/cfsolver";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.1.0;
+			};
+		};
 		FB171149296770CC00AD523D /* XCRemoteSwiftPackageReference "Nuke" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/kean/Nuke";
@@ -800,6 +801,7 @@
 		};
 		C5F0A0022F40000000CF501E /* CFSolve */ = {
 			isa = XCSwiftPackageProductDependency;
+			package = C5F0A0012F40000000CF501E /* XCRemoteSwiftPackageReference "cfsolver" */;
 			productName = CFSolve;
 		};
 /* End XCSwiftPackageProductDependency section */
