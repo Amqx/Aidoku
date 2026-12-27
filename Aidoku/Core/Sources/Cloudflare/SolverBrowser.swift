@@ -57,11 +57,20 @@ final class SolverBrowser: @unchecked Sendable {
             cfs_task_free(task)
         }
 
+        return try Self.cookies(from: result.get(), requested: url)
+    }
+
+    /// The cookies in a successful solve's JSON.
+    static func cookies(from clearance: Data, requested: URL) throws -> [HTTPCookie] {
         struct Clearance: Decodable {
+            let url: String
             let setCookies: [String]
         }
+        let clearance = try JSONDecoder().decode(Clearance.self, from: clearance)
+        // the page that set them, since secure cookies are dropped for an http url that was redirected
+        let url = URL(string: clearance.url) ?? requested
         // parsed one at a time, since the commas in expiration dates make a joined header ambiguous
-        return try JSONDecoder().decode(Clearance.self, from: result.get()).setCookies.flatMap {
+        return clearance.setCookies.flatMap {
             HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": $0], for: url)
         }
     }

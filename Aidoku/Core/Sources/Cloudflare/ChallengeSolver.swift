@@ -11,7 +11,7 @@ import WebKit
 
 /// Gets past Cloudflare challenges with the native solver and the profile the user selected.
 ///
-/// Every failure is reported as nil, so that the caller can use the web view instead.
+/// Every failure to solve one is reported as nil, so that the caller can use the web view instead.
 actor ChallengeSolver {
     static let shared = ChallengeSolver()
 
@@ -28,11 +28,11 @@ actor ChallengeSolver {
     private var pausedUntil: [String: Date] = [:]
 
     /// Solves the challenge blocking `request` and sends it again with `send`, which returns nil if
-    /// the request is still challenged.
+    /// the request is still challenged. Throws only the errors of `send`.
     func solve(
         request: URLRequest,
         send: @Sendable (URLRequest) async throws -> Response?
-    ) async -> Response? {
+    ) async throws -> Response? {
         guard
             let url = request.url,
             let host = url.host?.lowercased(),
@@ -47,21 +47,18 @@ actor ChallengeSolver {
 
         // the request may have been sent before another one's solve finished
         if solves[host] == nil, let date = solvedAt[host], -date.timeIntervalSinceNow < Self.recentSolve {
-            if let response = try? await send(request) {
+            if let response = try await send(request) {
                 return response
             }
         }
 
         if pausedUntil[host].map({ $0 > Date() }) != true, await clear(url: url, host: host, request: request, browser: browser) {
-            do {
-                if let response = try await send(request) {
-                    return response
-                }
-                LogManager.logger.warn("Cloudflare refused the solver's clearance for \(host)")
-                pause(host, minutes: 30)
-            } catch {
-                LogManager.logger.warn("Request to \(host) failed after solving its challenge: \(error)")
+            // an error here isn't a challenge, so keep the clearance that other requests may be using
+            if let response = try await send(request) {
+                return response
             }
+            LogManager.logger.warn("Cloudflare refused the solver's clearance for \(host)")
+            pause(host, minutes: 30)
         }
 
         solvedAt[host] = nil
@@ -106,6 +103,8 @@ actor ChallengeSolver {
             do {
                 let cookies = try await browser.clear(url: target, timeout: Self.timeout)
                 SolverClearanceStore.shared.store(cookies, userAgent: browser.userAgent, for: url)
+                // finish the web view's challenge first, as it can't finish without its clearance
+                await CloudflareHandler.shared.solverCleared()
                 await Self.removeWebViewClearance(host: host)
                 solvedAt[host] = Date()
                 LogManager.logger.info(

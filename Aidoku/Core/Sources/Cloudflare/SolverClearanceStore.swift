@@ -40,9 +40,21 @@ final class SolverClearanceStore: @unchecked Sendable {
     }
 
     /// Stores the cookies of a solve for `url`, replacing the site's previous clearance.
+    ///
+    /// The solver visits the site as a new visitor, so the site's own cookies are only added if they
+    /// are missing. Replacing them would log the user out.
     func store(_ newCookies: [HTTPCookie], userAgent: String, for url: URL) {
         clearances(for: url).forEach(cookies.deleteCookie)
-        newCookies.forEach(cookies.setCookie)
+        let existing = cookies.cookies ?? []
+        for cookie in newCookies {
+            let isCloudflare = ["cf_", "_cf", "__cf"].contains { cookie.name.hasPrefix($0) }
+            let exists = existing.contains {
+                $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
+            }
+            if isCloudflare || !exists {
+                cookies.setCookie(cookie)
+            }
+        }
 
         let stored = Set((cookies.cookies ?? []).filter { $0.name == Self.cookieName }.map(\.value))
         update { userAgents in

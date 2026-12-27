@@ -103,8 +103,9 @@ extension AidokuRunner.Source {
                 forHTTPHeaderField: "User-Agent"
             )
         }
-        // a clearance from the native solver only works with the user agent it was issued to
-        if let solverUserAgent = SolverClearanceStore.shared.userAgent(for: url) {
+        // a clearance from the native solver only works with the user agent it was issued to. sources can
+        // point image requests at another host, whose stored clearance is the one that gets sent
+        if let solverUserAgent = SolverClearanceStore.shared.userAgent(for: request.url ?? url) {
             request.setValue(solverUserAgent, forHTTPHeaderField: "User-Agent")
         }
         let cookies = HTTPCookie.requestHeaderFields(with: HTTPCookieStorage.shared.allCookies(for: url) ?? [])

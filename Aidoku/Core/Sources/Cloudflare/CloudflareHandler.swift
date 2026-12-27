@@ -30,6 +30,7 @@ actor CloudflareHandler: NSObject {
     }
     private var challenges: [ChallengeKey: ChallengeTask] = [:]
 
+    private var activeURL: URL?
     private var shouldTimeout = true
     private var finishContinuation: CheckedContinuation<Void, Error>?
     private var timeoutTask: Task<Void, Never>?
@@ -92,7 +93,7 @@ actor CloudflareHandler: NSObject {
     ///
     /// `request` is the source's own request, without the stored cookies and user agent added.
     func handle(request: URLRequest) async throws -> (Data, URLResponse) {
-        if let result = await ChallengeSolver.shared.solve(request: request, send: retry) {
+        if let result = try await ChallengeSolver.shared.solve(request: request, send: retry) {
             return result
         }
 
@@ -122,11 +123,26 @@ actor CloudflareHandler: NSObject {
 
 extension CloudflareHandler {
     private func completeChallenge(for request: URLRequest) async throws {
+        // the solver may have cleared the site while this waited for another challenge
+        guard !hasSolverClearance(for: request.url) else { return }
+
+        activeURL = request.url
         shouldTimeout = true
 
-        guard await addWebView(for: request) else { throw HandleError.missingParentView }
+        guard await addWebView(for: request) else {
+            activeURL = nil
+            throw HandleError.missingParentView
+        }
 
         _ = await webView.load(request)
+
+        // or while the web view was being set up, when there was nothing for it to finish yet
+        guard !hasSolverClearance(for: request.url) else {
+            activeURL = nil
+            proxy = nil
+            await closeWebView()
+            return
+        }
 
         try await withCheckedThrowingContinuation { continuation in
             self.finishContinuation = continuation
@@ -137,21 +153,47 @@ extension CloudflareHandler {
                 guard !Task.isCancelled else { return }
 
                 if self.shouldTimeout, finishContinuation != nil {
-                    self.finishChallenge(with: .failure(HandleError.timedOut))
+                    self.finishChallenge(for: request, with: .failure(HandleError.timedOut))
                 }
             }
         }
     }
 
-    private func finishChallenge(with result: Result<Void, Error> = .success(())) {
-        guard let continuation = finishContinuation else { return }
+    /// Finishes the web view challenge in progress if the solver has cleared its site.
+    ///
+    /// The clearance must already be in `SolverClearanceStore`.
+    func solverCleared() {
+        guard let activeURL, hasSolverClearance(for: activeURL) else { return }
+        finishChallenge(for: URLRequest(url: activeURL))
+    }
+
+    /// Whether the web view is working on a challenge for `url`.
+    func isChallenging(_ url: URL?) -> Bool {
+        finishContinuation != nil && activeURL == url
+    }
+
+    private func hasSolverClearance(for url: URL?) -> Bool {
+        url.flatMap { SolverClearanceStore.shared.userAgent(for: $0) } != nil
+    }
+
+    @MainActor
+    private func closeWebView() {
+        webView.stopLoading()
+        webView.removeFromSuperview()
+        popupController?.dismiss(animated: true)
+        popupController = nil
+    }
+
+    // does nothing if the challenge for the request is no longer the one in progress, since a closed
+    // popup or web view can still report back after the next challenge has started
+    private func finishChallenge(for request: URLRequest, with result: Result<Void, Error> = .success(())) {
+        guard isChallenging(request.url), let continuation = finishContinuation else { return }
 
         Task { @MainActor in
-            webView.removeFromSuperview()
-            popupController?.dismiss(animated: true)
-            popupController = nil
+            closeWebView()
         }
 
+        activeURL = nil
         timeoutTask?.cancel()
         finishContinuation = nil
         timeoutTask = nil
@@ -334,12 +376,12 @@ extension CloudflareHandler {
         await webView.removeFromSuperview()
         await self.popupController?.dismiss(animated: true)
 
-        await self.finishChallenge()
+        await self.finishChallenge(for: request)
     }
 
     // handle user popover dismiss
     nonisolated func canceled(request: URLRequest) async {
-        await self.finishChallenge(with: .failure(HandleError.canceled))
+        await self.finishChallenge(for: request, with: .failure(HandleError.canceled))
     }
 }
 
@@ -351,13 +393,14 @@ extension CloudflareHandler {
     // show captcha sheet view to user
     @MainActor
     private func showPopup(for request: URLRequest) async {
-        guard !popupShown else { return }
+        // the challenge may have finished since the captcha check was scheduled
+        guard !popupShown, await isChallenging(request.url) else { return }
 
         // don't timeout while popup is shown
         await disableTimeout()
 
         guard let parent else {
-            await self.finishChallenge(with: .failure(HandleError.missingParentView))
+            await self.finishChallenge(for: request, with: .failure(HandleError.missingParentView))
             return
         }
 
@@ -376,7 +419,14 @@ extension CloudflareHandler {
             webView.centerYAnchor.constraint(equalTo: popup.view.centerYAnchor)
         ])
 
-        parent.present(popup, animated: true)
+        parent.present(popup, animated: true) {
+            // a popup can't be dismissed while it's being presented, so catch a challenge that finished meanwhile
+            Task {
+                if await !self.isChallenging(request.url) {
+                    popup.dismiss(animated: true)
+                }
+            }
+        }
     }
 
     // check if captcha or verify button is shown, and show the popup if it is
@@ -407,7 +457,7 @@ extension CloudflareHandler {
 
 extension HTTPCookieStorage {
     func allCookies(for url: URL) -> [HTTPCookie]? {
-        guard let host = url.host else { return nil }
+        guard let host = url.host?.lowercased() else { return nil }
         return cookies?.filter { cookie in
             let domain = cookie.domain
                 .lowercased()

@@ -44,7 +44,7 @@ struct ChallengeProfileManager: Sendable {
         }
     }
 
-    private static let maxArchiveSize: UInt64 = 32 * 1024 * 1024
+    private static let maxArchiveSize = 32 * 1024 * 1024
 
     let directory: URL
     /// Throws if the solver can't use the profile at a URL.
@@ -74,10 +74,15 @@ struct ChallengeProfileManager: Sendable {
         let extracted = temporary.appendingPathComponent("archive", isDirectory: true)
         try fileManager.createDirectory(at: extracted, withIntermediateDirectories: true)
 
-        let size = try Archive(url: url, accessMode: .read).reduce(into: UInt64(0)) { size, entry in
-            size = size.addingReportingOverflow(entry.uncompressedSize).partialValue
+        // measure what the entries inflate to, since the sizes they declare can be wrong
+        let archive = try Archive(url: url, accessMode: .read)
+        var size = 0
+        for entry in archive {
+            _ = try archive.extract(entry, skipCRC32: true) { data in
+                size += data.count
+                guard size <= Self.maxArchiveSize else { throw ImportError.notFound }
+            }
         }
-        guard size <= Self.maxArchiveSize else { throw ImportError.notFound }
         try fileManager.unzipItem(at: url, to: extracted)
 
         guard let (source, profile) = findProfile(in: extracted) else { throw ImportError.notFound }
