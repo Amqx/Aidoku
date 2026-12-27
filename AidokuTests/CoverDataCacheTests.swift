@@ -16,7 +16,10 @@ struct CoverDataCacheTests {
             userInfo: [.isMangaCover: true]
         )
         let reader = ImageRequest(url: URL(string: "https://example.invalid/\(identifier)/page.jpg"))
-        let coverData = try #require(UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in
+        // the default scale is the screen's, which would make the image larger than 1x1 pixels
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let coverData = try #require(UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in
             UIColor.red.setFill()
             UIRectFill(CGRect(x: 0, y: 0, width: 1, height: 1))
         }.pngData())
