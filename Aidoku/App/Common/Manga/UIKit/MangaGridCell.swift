@@ -55,6 +55,7 @@ class MangaGridCell: UICollectionViewCell {
     private var loadingURL: URL?
     private var loadingIdentifier: MangaIdentifier?
     private var imageLoadVersion = 0
+    private var downsampleWidth: CGFloat = 0
     private var imageTask: ImageTask?
     var isEditing = false
 
@@ -181,6 +182,18 @@ class MangaGridCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         gradient.frame = contentView.bounds
+
+        // reload the cover if the cell got bigger than it was downsampled for (e.g. when changing the row count)
+        if let loadingURL, let loadingIdentifier, bounds.width > downsampleWidth {
+            downsampleWidth = bounds.width
+            imageTask?.cancel()
+            imageTask = nil
+            Task {
+                // the cell may have been reused meanwhile
+                guard self.loadingURL == loadingURL else { return }
+                await loadImage(url: loadingURL, for: loadingIdentifier)
+            }
+        }
     }
 
     override func prepareForReuse() {
@@ -266,6 +279,7 @@ extension MangaGridCell {
         let loadVersion = imageLoadVersion
         loadingURL = url
         loadingIdentifier = identifier
+        downsampleWidth = bounds.width
         imageTask?.cancel()
         imageTask = nil
         self.imageView.stopAnimatingGIF()
@@ -273,7 +287,7 @@ extension MangaGridCell {
         // show memory-cached covers immediately instead of waiting for sources to finish loading
         let fastRequest = ImageRequest(
             urlRequest: URLRequest(url: url),
-            processors: [ImageProcessors.Resize(width: bounds.width)],
+            processors: [ImageProcessors.Resize(width: downsampleWidth)],
             userInfo: [.processesKey: false, .isMangaCover: true]
         )
         if let container = ImagePipeline.shared.cache.cachedImage(for: fastRequest, caches: [.memory]) {
@@ -305,7 +319,7 @@ extension MangaGridCell {
 
         self.url = (urlRequest.url ?? url).absoluteString
 
-        var processors: [ImageProcessing] = [ImageProcessors.Resize(width: bounds.width)]
+        var processors: [ImageProcessing] = [ImageProcessors.Resize(width: downsampleWidth)]
         if let source, source.features.processesCovers {
             processors.append(CoverInterceptorProcessor(source: source))
         }
