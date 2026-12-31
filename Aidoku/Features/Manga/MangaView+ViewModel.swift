@@ -35,7 +35,12 @@ extension MangaView {
             didSet { refilterChapters() }
         }
         @Published var chapterSortAscending = false {
-            didSet { refilterChapters() }
+            didSet {
+                if chapterSortAscending != oldValue {
+                    otherDownloadedChapters.reverse()
+                }
+                refilterChapters()
+            }
         }
 
         @Published var chapterFilters: [ChapterFilterOption] = [] {
@@ -499,7 +504,7 @@ extension MangaView.ViewModel {
                 return lhsTitle.localizedStandardCompare(rhsTitle) == .orderedDescending
             }
         withAnimation {
-            otherDownloadedChapters = downloadedChapters
+            otherDownloadedChapters = chapterSortAscending ? downloadedChapters.reversed() : downloadedChapters
         }
     }
 
