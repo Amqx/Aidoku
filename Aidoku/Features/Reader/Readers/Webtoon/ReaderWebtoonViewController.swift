@@ -137,6 +137,7 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
 
         zoomView.doubleTapEnabled = !UserDefaults.standard.bool(forKey: "Reader.disableDoubleTap")
         zoomView.onZoomScaleChanged = { [weak self] scale in
+            self?.clearSliderPosition()
             self?.setLiveTextButtonHidden(scale != 1)
         }
 
@@ -251,6 +252,11 @@ class ReaderWebtoonViewController: ZoomableCollectionViewController {
         return lastFrame.maxY <= visible.minY || firstFrame.minY >= visible.maxY
     }
 
+    /// Stop holding the position picked with the slider, so that the reader can be scrolled from it.
+    private func clearSliderPosition() {
+        (collectionNode.collectionViewLayout as? VerticalContentOffsetPreservingLayout)?.clearPinnedPosition()
+    }
+
     private func setLiveTextButtonHidden(_ hidden: Bool) {
         collectionNode.visibleNodes.forEach {
             guard let pageNode = $0 as? ReaderWebtoonPageNode else { return }
@@ -329,6 +335,7 @@ extension ReaderWebtoonViewController {
             return
         }
 
+        clearSliderPosition()
         restorePreloadRange()
 
         let speed = max(UserDefaults.standard.integer(forKey: "Reader.autoScrollSpeed"), 1)
@@ -364,6 +371,7 @@ extension ReaderWebtoonViewController {
 extension ReaderWebtoonViewController {
     override func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         super.scrollViewWillBeginDragging(scrollView)
+        clearSliderPosition()
         restorePreloadRange()
         pauseAutoScroll()
         setLiveTextButtonHidden(true)
@@ -423,6 +431,8 @@ extension ReaderWebtoonViewController {
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        clearSliderPosition()
+
         // Stop active scroll deceleration before capturing the rotation anchor.
         let offset = scrollView.contentOffset
         scrollView.setContentOffset(offset, animated: false)
@@ -870,6 +880,7 @@ extension ReaderWebtoonViewController {
 // MARK: - Reader Delegate
 extension ReaderWebtoonViewController: ReaderReaderDelegate {
     func moveLeft() {
+        clearSliderPosition()
         let offset = CGPoint(
             x: collectionNode.contentOffset.x,
             y: max(
@@ -884,6 +895,7 @@ extension ReaderWebtoonViewController: ReaderReaderDelegate {
     }
 
     func moveRight() {
+        clearSliderPosition()
         let offset = CGPoint(
             x: collectionNode.contentOffset.x,
             y: min(
@@ -908,30 +920,19 @@ extension ReaderWebtoonViewController: ReaderReaderDelegate {
             let currentPages = pages[safe: chapterIndex]
         else { return }
 
-        var offset: CGFloat = 0
-        for idx in 0..<chapterIndex {
-            offset += layout.getHeightFor(section: idx)
-        }
-
         let hasStartInfo = currentPages.first?.type != .imagePage
         let hasEndInfo = currentPages.last?.type != .imagePage
+        let firstItem = hasStartInfo ? 1 : 0
+        let endItem = max(firstItem, currentPages.count - (hasEndInfo ? 1 : 0))
 
-        if hasStartInfo {
-            offset += layout.getHeightFor(section: chapterIndex, range: 0..<1)
-        }
+        // go by page rather than by height, since the heights of pages that haven't loaded are unknown
+        guard let offset = layout.pinPosition(
+            progress: value,
+            section: chapterIndex,
+            items: firstItem..<endItem
+        ) else { return }
 
-        let height = max(
-            0,
-            layout.getHeightFor(
-                section: chapterIndex,
-                range: (hasStartInfo ? 1 : 0)..<currentPages.count - (hasEndInfo ? 1 : 0)
-            ) - collectionNode.bounds.height
-        )
-
-        scrollView.setContentOffset(
-            CGPoint(x: collectionNode.contentOffset.x, y: offset + height * value),
-            animated: false
-        )
+        scrollView.setContentOffset(offset, animated: false)
 
         let page = getCurrentPage()
         delegate?.displayPage(page)
@@ -947,6 +948,7 @@ extension ReaderWebtoonViewController: ReaderReaderDelegate {
             "setChapter: \(chapter.key) startPage \(startPage)"
                 + " (loadingNext \(loadingNext) loadingPrevious \(loadingPrevious)) — \(chapterSnapshot)"
         )
+        clearSliderPosition()
         self.chapter = chapter
         chapters = [chapter]
 

@@ -156,6 +156,41 @@ import AsyncDisplayKit
         #expect(offsets == [CGPoint(x: 0, y: 1200)])
         fixture.layout.onOffsetPreserved = nil
     }
+
+    @Test("The end of the slider stays at the end of the chapter as pages load")
+    func pinnedEnd() {
+        let fixture = LayoutFixture()
+        // the last item stands in for an info page, which the slider doesn't cover
+        #expect(fixture.pin(1, items: 0..<3)?.y == 1800)
+        fixture.layout.sections[0][1].height += 3000
+        fixture.layout.sections[0][2].height += 5000
+        fixture.layout.prepare()
+        #expect(fixture.collectionView.contentOffset.y == 9800)
+    }
+
+    @Test("The slider gives each page an equal share regardless of height")
+    func pinnedPage() {
+        let fixture = LayoutFixture()
+        fixture.layout.sections[0][0].height = 9000
+        fixture.layout.prepare()
+        // halfway through the second of four pages
+        #expect(fixture.pin(0.375, items: 0..<4)?.y == 9100)
+        #expect(fixture.pin(0, items: 0..<4)?.y == 0)
+    }
+
+    @Test("A slider position follows its page across chapter insertion until cleared")
+    func pinnedAcrossInsertion() {
+        let fixture = LayoutFixture()
+        #expect(fixture.pin(0.375, items: 0..<4)?.y == 1100)
+        fixture.layout.sections.insert([LayoutPage(id: 10, height: 700)], at: 0)
+        fixture.reload()
+        #expect(fixture.collectionView.contentOffset.y == 1800)
+
+        fixture.layout.clearPinnedPosition()
+        fixture.layout.sections[1][1].height += 1000
+        fixture.layout.prepare()
+        #expect(fixture.collectionView.contentOffset.y == 1800)
+    }
 }
 
 private final class FixedHeightNode: ASCellNode, HeightQueryable {
@@ -229,6 +264,14 @@ private final class LayoutFixture: NSObject, UICollectionViewDataSource {
         collectionView.dataSource = self
         reload()
         collectionView.contentOffset = CGPoint(x: 0, y: 1100)
+    }
+
+    func pin(_ progress: CGFloat, items: Range<Int>) -> CGPoint? {
+        let offset = layout.pinPosition(progress: progress, section: 0, items: items)
+        if let offset {
+            collectionView.contentOffset = offset
+        }
+        return offset
     }
 
     func reload() {

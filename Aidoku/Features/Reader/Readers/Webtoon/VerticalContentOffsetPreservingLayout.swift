@@ -74,6 +74,67 @@ class VerticalContentOffsetPreservingLayout: UICollectionViewFlowLayout {
         preservedViewportAnchor = nil
     }
 
+    private struct PinnedPosition {
+        let indexPath: IndexPath
+        let identifier: AnyHashable?
+        // how far into the page the center of the viewport should be
+        let fraction: CGFloat
+        // the items of the section that the viewport should stay within
+        let items: Range<Int>
+    }
+
+    private var pinnedPosition: PinnedPosition?
+
+    /// Pins the viewport to a position in a section, where every item takes up an equal share of `progress`.
+    ///
+    /// Pages that haven't loaded only have a placeholder height, so the offset for a position changes
+    /// as they load. The position is kept across layout passes until `clearPinnedPosition` is called.
+    /// - Returns: The content offset for the position in the current layout.
+    func pinPosition(progress: CGFloat, section: Int, items: Range<Int>) -> CGPoint? {
+        guard !items.isEmpty else {
+            pinnedPosition = nil
+            return nil
+        }
+        let position = min(max(progress, 0), 1) * CGFloat(items.count)
+        let index = min(Int(position), items.count - 1)
+        let indexPath = IndexPath(item: items.lowerBound + index, section: section)
+        pinnedPosition = PinnedPosition(
+            indexPath: indexPath,
+            identifier: itemIdentifiers[indexPath],
+            fraction: position - CGFloat(index),
+            items: items
+        )
+        return pinnedContentOffset()
+    }
+
+    func clearPinnedPosition() {
+        pinnedPosition = nil
+    }
+
+    private func pinnedContentOffset() -> CGPoint? {
+        guard
+            let collectionView,
+            let pinnedPosition,
+            let indexPath = currentIndexPath(for: pinnedPosition.identifier, fallback: pinnedPosition.indexPath),
+            let frame = currentAttributes[indexPath]?.frame,
+            let first = currentAttributes[IndexPath(item: pinnedPosition.items.lowerBound, section: indexPath.section)]?.frame,
+            let last = currentAttributes[IndexPath(item: pinnedPosition.items.upperBound - 1, section: indexPath.section)]?.frame
+        else { return nil }
+
+        let height = collectionView.bounds.height
+        let target = frame.minY + frame.height * pinnedPosition.fraction - height / 2
+        return CGPoint(
+            x: collectionView.contentOffset.x,
+            y: max(min(target, last.maxY - height), first.minY)
+        )
+    }
+
+    /// The index path an item has in the current layout, which changes if sections are added or removed above it.
+    private func currentIndexPath(for identifier: AnyHashable?, fallback: IndexPath) -> IndexPath? {
+        guard let identifier else { return fallback }
+        return itemIdentifiers.first(where: { $0.value == identifier })?.key
+    }
+
     override init() {
         super.init()
         scrollDirection = .vertical
@@ -150,6 +211,16 @@ class VerticalContentOffsetPreservingLayout: UICollectionViewFlowLayout {
             }
         }
 
+        if let offset = pinnedContentOffset() {
+            if offset != collectionView.contentOffset {
+                UIView.performWithoutAnimation {
+                    collectionView.contentOffset = offset
+                    onOffsetPreserved?(offset)
+                }
+            }
+            return
+        }
+
         // Only movement of the anchor counts. Resizing this cell or cells below it
         // must not drag the viewport toward the end of the chapter.
         if
@@ -187,17 +258,6 @@ class VerticalContentOffsetPreservingLayout: UICollectionViewFlowLayout {
         return node.getHeight(for: collectionView.bounds.size)
     }
 
-    func getHeightFor(section: Int, range: Range<Int>? = nil) -> CGFloat {
-        var height: CGFloat = 0
-        let range = range ?? 0..<(collectionView?.numberOfItems(inSection: section) ?? 0)
-        for idx in range {
-            let indexPath = IndexPath(item: idx, section: section)
-            let attributes = currentAttributes[indexPath]
-            height += (attributes?.frame.height ?? 0) + minimumLineSpacing
-        }
-        return height * scale
-    }
-
     override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
         currentAttributes[indexPath]
     }
@@ -218,12 +278,10 @@ class VerticalContentOffsetPreservingLayout: UICollectionViewFlowLayout {
     func preservedContentOffset() -> CGPoint? {
         guard let collectionView, let anchor = preservedViewportAnchor else { return nil }
 
-        let indexPath = if let identifier = anchor.identifier {
-            itemIdentifiers.first(where: { $0.value == identifier })?.key
-        } else {
-            anchor.indexPath
-        }
-        guard let indexPath, let attributes = layoutAttributesForItem(at: indexPath) else { return nil }
+        guard
+            let indexPath = currentIndexPath(for: anchor.identifier, fallback: anchor.indexPath),
+            let attributes = layoutAttributesForItem(at: indexPath)
+        else { return nil }
 
         let frame = attributes.frame
         let size = collectionView.bounds.size
