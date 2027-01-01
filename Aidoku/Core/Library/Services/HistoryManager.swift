@@ -10,6 +10,48 @@ import CoreData
 
 final class HistoryManager: Sendable {
     static let shared = HistoryManager()
+
+    private static let maxSaveAttempts = 5
+
+    /// The context used for all history writes, so that they run one at a time.
+    ///
+    /// The reader can save its position and complete a chapter at the same moment, which touches the same objects.
+    private let context: NSManagedObjectContext
+
+    init(container: NSPersistentContainer = CoreDataManager.shared.container) {
+        context = container.newBackgroundContext()
+    }
+
+    /// Applies and saves changes after any earlier history writes have finished.
+    ///
+    /// Objects can still be changed elsewhere (such as by a library refresh or iCloud import), in which case
+    /// the changes are redone from the current data instead of overwriting it.
+    /// - Returns: The result of the changes, or `nil` if they couldn't be saved.
+    private func write<T: Sendable>(
+        _ name: String,
+        changes: @escaping @Sendable (NSManagedObjectContext) -> T
+    ) async -> T? {
+        await context.perform { [context] in
+            // don't hold on to objects between writes, since they'd become stale
+            defer { context.reset() }
+            for attempt in 1...Self.maxSaveAttempts {
+                let result = changes(context)
+                guard context.hasChanges else { return result }
+                do {
+                    try context.save()
+                    return result
+                } catch {
+                    let isConflict = (error as? CocoaError)?.code == .managedObjectMerge
+                    guard isConflict, attempt < Self.maxSaveAttempts else {
+                        LogManager.logger.error("HistoryManager.\(name): \(error)")
+                        return nil
+                    }
+                    context.reset()
+                }
+            }
+            return nil
+        }
+    }
 }
 
 extension HistoryManager {
@@ -23,7 +65,7 @@ extension HistoryManager {
         completed: Bool
     ) async {
         let mangaId = chapterId.mangaIdentifier
-        await CoreDataManager.shared.container.performBackgroundTask { context in
+        let saved: Void? = await write("setProgress") { context in
             CoreDataManager.shared.cacheMetadataIfMissing(manga: manga, context: context)
             CoreDataManager.shared.setRead(mangaId: mangaId, context: context)
             let historyObject = CoreDataManager.shared.setProgress(
@@ -34,12 +76,8 @@ extension HistoryManager {
                 context: context
             )
             historyObject.loadChapterMetadata(from: chapter)
-            do {
-                try context.save()
-            } catch {
-                LogManager.logger.error("HistoryManager.setProgress: \(error)")
-            }
         }
+        guard saved != nil else { return }
         NotificationCenter.default.post(name: .historySet, object: (chapterId, progress))
         if !completed {
             Task {
@@ -60,17 +98,12 @@ extension HistoryManager {
     }
 
     func addSession(chapterId: ChapterIdentifier, data: ReadingSessionData) async {
-        await CoreDataManager.shared.container.performBackgroundTask { context in
+        _ = await write("addSession") { context in
             CoreDataManager.shared.createSession(
                 chapterId: chapterId,
                 data: data,
                 context: context
             )
-            do {
-                try context.save()
-            } catch {
-                LogManager.logger.error("HistoryManager.addSession: \(error)")
-            }
         }
     }
 
@@ -82,7 +115,7 @@ extension HistoryManager {
         skipTracker: Tracker? = nil
     ) async {
         // mark each manga as read
-        let success = await CoreDataManager.shared.container.performBackgroundTask { context in
+        let success = await write("addHistory") { context in
             if let manga {
                 CoreDataManager.shared.cacheMetadataIfMissing(manga: manga, context: context)
             }
@@ -109,16 +142,9 @@ extension HistoryManager {
                     context: context
                 )
             }
-            if context.hasChanges {
-                do {
-                    try context.save()
-                } catch {
-                    LogManager.logger.error("HistoryManager.addHistory: \(error.localizedDescription)")
-                }
-            }
             return success
         }
-        guard success else { return }
+        guard success == true else { return }
         NotificationCenter.default.post(
             name: .historyAdded,
             object: chapters.map {
@@ -159,10 +185,10 @@ extension HistoryManager {
     }
 
     func removeHistory(mangaId: MangaIdentifier) async {
-        await CoreDataManager.shared.container.performBackgroundTask { context in
+        let saved: Void? = await write("removeHistory") { context in
             CoreDataManager.shared.removeHistory(mangaId: mangaId, context: context)
-            try? context.save()
         }
+        guard saved != nil else { return }
         NotificationCenter.default.post(name: .historyRemoved, object: mangaId)
         Task {
             let chapters = await CoreDataManager.shared.getChapters(mangaId: mangaId)
