@@ -33,6 +33,7 @@ struct MangaDetailsHeaderView: View {
     @Binding var scanlatorFilter: [String]
 
     @Binding var descriptionExpanded: Bool
+    @Binding var tagsExpanded: Bool
 
     @Binding var chapterTitleDisplayMode: ChapterTitleDisplayMode
 
@@ -74,6 +75,7 @@ struct MangaDetailsHeaderView: View {
         langFilter: Binding<String?>,
         scanlatorFilter: Binding<[String]>,
         descriptionExpanded: Binding<Bool>,
+        tagsExpanded: Binding<Bool>,
         chapterTitleDisplayMode: Binding<ChapterTitleDisplayMode>,
         hasOtherDownloads: Bool,
         onTitlePressed: (() -> Void)? = nil,
@@ -98,6 +100,7 @@ struct MangaDetailsHeaderView: View {
         self._langFilter = langFilter
         self._scanlatorFilter = scanlatorFilter
         self._descriptionExpanded = descriptionExpanded
+        self._tagsExpanded = tagsExpanded
         self._chapterTitleDisplayMode = chapterTitleDisplayMode
         self.hasOtherDownloads = hasOtherDownloads
         self.onTitlePressed = onTitlePressed
@@ -402,29 +405,19 @@ struct MangaDetailsHeaderView: View {
     @ContentBuilder
     var tagsView: some View {
         if let tags = manga.tags, !tags.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(manga.tags ?? [], id: \.self) { tag in
-                        let label = TagView(text: tag)
-                        if let source, let filter = source.matchingGenreFilter(for: tag) {
-                            Button {
-                                let viewController = MangaListViewController(source: source, title: tag)
-                                viewController.getEntries = { page in
-                                    try await source.getSearchMangaList(query: nil, page: page, filters: [
-                                        filter
-                                    ])
-                                }
-                                path.push(viewController)
-                            } label: {
-                                label
-                            }
-                        } else {
-                            label
-                        }
+            ExpandableTagsView(tags: tags, expanded: $tagsExpanded) { tag in
+                guard let source, let filter = source.matchingGenreFilter(for: tag) else { return nil }
+                return {
+                    let viewController = MangaListViewController(source: source, title: tag)
+                    viewController.getEntries = { page in
+                        try await source.getSearchMangaList(query: nil, page: page, filters: [
+                            filter
+                        ])
                     }
+                    path.push(viewController)
                 }
-                .padding(.horizontal, 20)
             }
+            .padding(.horizontal, 20)
             .padding(.bottom, 16)
         }
     }
@@ -521,22 +514,6 @@ struct LabelView: View {
     }
 }
 
-private struct TagView: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .lineLimit(1)
-            .foregroundStyle(.secondary)
-            .font(.footnote)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .textSelection(.enabled)
-            .background(Color(UIColor.tertiarySystemFill))
-            .clipShape(RoundedRectangle(cornerRadius: 100))
-    }
-}
-
 private struct MangaActionButtonStyle: ButtonStyle {
     var selected = false
 
@@ -596,6 +573,7 @@ private struct MangaActionButtonStyle: ButtonStyle {
         langFilter: $langFilter,
         scanlatorFilter: $scanlatorFilter,
         descriptionExpanded: Binding.constant(false),
+        tagsExpanded: Binding.constant(false),
         chapterTitleDisplayMode: $chapterTitleDisplayMode,
         hasOtherDownloads: false,
         transitionNamespace: transitionNamespace,

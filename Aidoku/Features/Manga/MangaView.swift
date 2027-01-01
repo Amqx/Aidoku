@@ -25,6 +25,7 @@ struct MangaView: View {
 
     @State private var detailsLoaded = false
     @State private var descriptionExpanded = false
+    @State private var tagsExpanded = false
 
     @State private var loadingAlert: UIAlertController?
 
@@ -305,6 +306,7 @@ extension MangaView {
                 langFilter: $viewModel.chapterLangFilter,
                 scanlatorFilter: $viewModel.chapterScanlatorFilter,
                 descriptionExpanded: $descriptionExpanded,
+                tagsExpanded: $tagsExpanded,
                 chapterTitleDisplayMode: $viewModel.chapterTitleDisplayMode,
                 hasOtherDownloads: !viewModel.otherDownloadedChapters.isEmpty,
                 onTitlePressed: {
