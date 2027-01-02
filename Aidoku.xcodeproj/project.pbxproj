@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C5F0A0032F40000000CF501E /* CFSolve in Frameworks */ = {isa = PBXBuildFile; productRef = C5F0A0022F40000000CF501E /* CFSolve */; };
 		FB17114B296770CC00AD523D /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = FB17114A296770CC00AD523D /* NukeUI */; };
 		FB2C83992E43F074003CA85F /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = FB2C83982E43F074003CA85F /* SwiftSoup */; };
 		FB3737D12D17458400AB1551 /* AidokuRunner in Frameworks */ = {isa = PBXBuildFile; productRef = FB3737D02D17458400AB1551 /* AidokuRunner */; };
@@ -17,7 +18,6 @@
 		FBBCB31D2E08D6B000ED5CAB /* Gifu in Frameworks */ = {isa = PBXBuildFile; productRef = FBBCB31C2E08D6B000ED5CAB /* Gifu */; };
 		FBE53F0C29CC015E00899601 /* AsyncDisplayKit in Frameworks */ = {isa = PBXBuildFile; productRef = FBE53F0B29CC015E00899601 /* AsyncDisplayKit */; };
 		FBFDF5F82DF799180064F603 /* AidokuRunner in Frameworks */ = {isa = PBXBuildFile; productRef = FBFDF5F72DF799180064F603 /* AidokuRunner */; };
-		C5F0A0032F40000000CF501E /* CFSolve in Frameworks */ = {isa = PBXBuildFile; productRef = C5F0A0022F40000000CF501E /* CFSolve */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -757,6 +757,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		C5F0A0022F40000000CF501E /* CFSolve */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = C5F0A0012F40000000CF501E /* XCRemoteSwiftPackageReference "cfsolver" */;
+			productName = CFSolve;
+		};
 		FB17114A296770CC00AD523D /* NukeUI */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = FB171149296770CC00AD523D /* XCRemoteSwiftPackageReference "Nuke" */;
@@ -800,11 +805,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = FBFDF5F62DF799180064F603 /* XCRemoteSwiftPackageReference "AidokuRunner" */;
 			productName = AidokuRunner;
-		};
-		C5F0A0022F40000000CF501E /* CFSolve */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = C5F0A0012F40000000CF501E /* XCRemoteSwiftPackageReference "cfsolver" */;
-			productName = CFSolve;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

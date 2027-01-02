@@ -26,19 +26,23 @@ final class OutlinedLabel: UILabel {
         outlineColor == nil ? 0 : outlineWidth / 2
     }
 
+    /// Pads a text size for the outline, with a point of slack so that the navigation bar rounding
+    /// the title view's frame to the pixel grid can't make the text truncate.
+    private func padded(_ size: CGSize) -> CGSize {
+        CGSize(width: ceil(size.width) + 1 + outlineInset * 2, height: size.height + outlineInset * 2)
+    }
+
     private func invalidateOutline() {
         invalidateIntrinsicContentSize()
         setNeedsDisplay()
     }
 
     override var intrinsicContentSize: CGSize {
-        let size = super.intrinsicContentSize
-        return CGSize(width: size.width + outlineInset * 2, height: size.height + outlineInset * 2)
+        padded(super.intrinsicContentSize)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let fitted = super.sizeThatFits(size)
-        return CGSize(width: fitted.width + outlineInset * 2, height: fitted.height + outlineInset * 2)
+        padded(super.sizeThatFits(size))
     }
 
     override func drawText(in rect: CGRect) {
@@ -59,7 +63,10 @@ final class OutlinedLabel: UILabel {
         super.drawText(in: rect)
 
         // punch out the inner half of the stroke, so translucent text isn't tinted by it
-        context.setTextDrawingMode(.fill)
+        // (plain fills snap glyphs to different subpixel positions than strokes do, which makes the border
+        // lopsided like a drop shadow; a hairline stroke makes the fill line up with it)
+        context.setLineWidth(0.01)
+        context.setTextDrawingMode(.fillStroke)
         context.setBlendMode(.clear)
         super.drawText(in: rect)
 
@@ -81,8 +88,13 @@ final class ReaderTitleView: UIStackView {
         axis = .vertical
         alignment = .center
         distribution = .equalCentering
-        upperLabel.textAlignment = .center
-        lowerLabel.textAlignment = .center
+        for label in [upperLabel, lowerLabel] {
+            label.textAlignment = .center
+            // shrink before truncating, since "Chapte..." loses the number
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.6
+            label.baselineAdjustment = .alignCenters
+        }
         addArrangedSubview(upperLabel)
         addArrangedSubview(lowerLabel)
     }
