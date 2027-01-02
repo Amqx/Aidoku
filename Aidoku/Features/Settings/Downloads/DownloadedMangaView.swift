@@ -416,12 +416,8 @@ private struct ChapterRow: View {
                     .foregroundStyle(isRead ? .secondary : .primary)
 
                 // Format like chapter subtitles: Date • Size
-                if let subtitle = formatChapterSubtitle() {
-                    Text(subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                ChapterSubtitleView(page: history?.page, subtitle: formatChapterSubtitle())
+                    .font(.footnote)
             }
 
             Spacer()
@@ -456,11 +452,6 @@ private struct ChapterRow: View {
 
         // file size
         components.append(ByteCountFormatter.string(fromByteCount: chapter.size, countStyle: .file))
-
-        // pages read
-        if let page = history?.page, page > 0 {
-            components.append(String(format: NSLocalizedString("PAGE_X"), page))
-        }
 
         return components.isEmpty ? nil : components.joined(separator: " • ")
     }

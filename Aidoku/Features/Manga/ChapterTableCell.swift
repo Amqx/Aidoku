@@ -53,12 +53,8 @@ struct ChapterTableCell: View {
                     .foregroundStyle(locked || read ? .secondary : .primary)
                     .font(.system(size: 16))
                     .lineLimit(1)
-                if let subtitle = chapter.formattedSubtitle(page: page, sourceKey: sourceKey) {
-                    Text(subtitle)
-                        .foregroundStyle(.secondary)
-                        .font(.system(size: 14))
-                        .lineLimit(1)
-                }
+                ChapterSubtitleView(page: page, subtitle: chapter.formattedSubtitle(sourceKey: sourceKey))
+                    .font(.system(size: 14))
             }
             Spacer(minLength: 0)
             if downloaded {

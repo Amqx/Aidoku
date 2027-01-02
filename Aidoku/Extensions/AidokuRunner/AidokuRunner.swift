@@ -318,15 +318,11 @@ extension AidokuRunner.Chapter {
         }
     }
 
-    func formattedSubtitle(page: Int?, sourceKey: String) -> String? {
+    func formattedSubtitle(sourceKey: String) -> String? {
         var components: [String] = []
         // date
         if let dateUploaded {
             components.append(makeRelativeDate(for: dateUploaded))
-        }
-        // page (if reading in progress)
-        if let page, page > 0 {
-            components.append(String(format: NSLocalizedString("PAGE_X"), page))
         }
         // scanlator
         if let scanlators, !scanlators.isEmpty {
