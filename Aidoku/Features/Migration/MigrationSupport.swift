@@ -2,6 +2,8 @@
 //  MigrationSupport.swift
 //  Aidoku
 //
+//  Created by Amqx on 12/25/26.
+//
 
 import AidokuRunner
 import UIKit

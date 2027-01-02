@@ -1,3 +1,10 @@
+//
+//  CoverDataCacheTests.swift
+//  AidokuTests
+//
+//  Created by Amqx on 9/29/26.
+//
+
 @testable import Aidoku
 import Foundation
 import Nuke

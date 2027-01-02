@@ -1,3 +1,10 @@
+//
+//  CoverDataCache.swift
+//  Aidoku
+//
+//  Created by Amqx on 9/29/26.
+//
+
 import Nuke
 
 extension ImageRequest.UserInfoKey {

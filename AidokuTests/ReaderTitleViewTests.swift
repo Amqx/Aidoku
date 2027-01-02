@@ -1,6 +1,8 @@
 //
 //  ReaderTitleViewTests.swift
-//  Aidoku
+//  AidokuTests
+//
+//  Created by Amqx on 12/6/26.
 //
 
 import Testing

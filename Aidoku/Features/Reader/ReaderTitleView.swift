@@ -2,6 +2,8 @@
 //  ReaderTitleView.swift
 //  Aidoku
 //
+//  Created by Amqx on 12/6/26.
+//
 //  The reader's navigation title (optional volume line above the chapter line),
 //  with an optional outline so it stays legible over page content.
 //
